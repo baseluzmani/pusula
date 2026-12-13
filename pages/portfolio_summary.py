@@ -13,12 +13,13 @@ history rather than a re-derived figure.
 from __future__ import annotations
 
 import dash
-from dash import html, dcc, callback, Input, Output
+from dash import html, dcc, callback, Input, Output, State
 import pandas as pd
 
 from core import theme, finance as fin, valuation as val
 from core.repo import portfolio as repo
 from ui.help import help_title
+from ui import export
 
 # Composite definitions come from FTScrapper's config, loaded by file path -
 # a plain `import config` fails because Pusula is not on that path.
@@ -45,6 +46,10 @@ def render():
                              value=repo.latest_snapshot_date() or "none",
                              clearable=False,
                              style={"fontSize": "12px", "width": "170px"}),
+                html.Span(export.csv_button(
+                    "psum", "Download the summary as CSV (with the snapshot "
+                    "comparison and a total row)"),
+                    style={"marginLeft": "12px"}),
             ], style={"display": "flex", "alignItems": "center"}),
         ], style={"display": "flex", "justifyContent": "space-between",
                   "alignItems": "flex-start", "marginBottom": "12px"}),
@@ -56,6 +61,23 @@ def render():
 
 @callback(Output("psum-table", "children"), Input("psum-snapshot", "value"))
 def _summary(snap_date):
+    d = _data(snap_date)
+    if d is None:
+        return _msg("No holdings found.")
+    rows, snap, total, snap_label = d
+
+    body = []
+    for r in rows:
+        body.append(_row(r, total, snap, bool(snap_label)))
+    body.append(_totals_row(total, snap, bool(snap_label)))
+
+    return html.Table([_header(snap_label), html.Tbody(body)],
+                      style={"width": "100%", "borderCollapse": "collapse"})
+
+
+def _data(snap_date):
+    """(rows sorted by value, snapshot values, total, snapshot label), or
+    None when nothing is held. The table and its CSV both use this."""
     instruments = repo.instruments()
     prices = repo.latest_prices()
     rates = fin.fx_rates(prices)
@@ -73,7 +95,7 @@ def _summary(snap_date):
                      "value": cash_total})
 
     if not rows:
-        return _msg("No holdings found.")
+        return None
 
     snap = repo.snapshot_values(snap_date)
     snap_label = (pd.Timestamp(snap_date).strftime("%d %b %Y")
@@ -94,15 +116,9 @@ def _summary(snap_date):
     # NaN is truthy, so one unpriceable holding would poison the sum and
     # turn every percentage into nan%. val.total skips NaN and None.
     total = val.total(r.get("value") for r in rows)
-
-    body = []
-    for r in sorted(rows, key=lambda x: val.clean(x.get("value")) or 0,
-                       reverse=True):
-        body.append(_row(r, total, snap, bool(snap_label)))
-    body.append(_totals_row(total, snap, bool(snap_label)))
-
-    return html.Table([_header(snap_label), html.Tbody(body)],
-                      style={"width": "100%", "borderCollapse": "collapse"})
+    rows = sorted(rows, key=lambda x: val.clean(x.get("value")) or 0,
+                  reverse=True)
+    return rows, snap, total, snap_label
 
 
 def _header(snap_label):
@@ -203,3 +219,54 @@ def _num(text, colour, weight=400):
 def _msg(text):
     return html.P(text, style={"color": theme.NEUTRAL, "fontSize": "12px",
                                "padding": "14px"})
+
+
+# --- CSV export (ui/export.py) ----------------------------------------------
+# Same _data() as the table. Like Portfolio -> Portfolio, this tab's CSV has a
+# TOTAL row. Values in GBP (the screen shows thousands); percentages decimal.
+
+def summary_frame(snap_date) -> pd.DataFrame:
+    d = _data(snap_date)
+    if d is None:
+        return pd.DataFrame()
+    rows, snap, total, snap_label = d
+    show = bool(snap_label)
+    out = []
+    for r in rows:
+        value = val.clean(r.get("value"))
+        line = {"fund_id": r["fund_id"], "Fund": r["name"],
+                "Value GBP": value,
+                "Weight": (value / total) if (total and value is not None)
+                          else None}
+        if show:
+            raw = val.clean(snap.get(r["fund_id"]))
+            prior = raw if raw is not None else 0.0
+            line.update({
+                "Snapshot GBP": prior,
+                "Change GBP": (value - prior) if value is not None else None,
+                "Change %": ((value / prior) - 1)
+                            if (prior and value is not None) else None,
+            })
+        out.append(line)
+    totals = {"fund_id": "", "Fund": "TOTAL", "Value GBP": total,
+              "Weight": 1.0 if total else None}
+    if show:
+        prior = val.total(snap.values()) if snap else 0
+        totals.update({
+            "Snapshot GBP": prior or None,
+            "Change GBP": (total - prior) if prior else None,
+            "Change %": (total / prior - 1) if prior else None,
+        })
+    out.append(totals)
+    df = pd.DataFrame(out)
+    if show:
+        df = df.rename(columns={"Snapshot GBP": f"{snap_date[:10]} GBP"})
+    return df
+
+
+@callback(export.download("psum"), export.clicked("psum"),
+          State("psum-snapshot", "value"), prevent_initial_call=True)
+def _csv(_n, snap_date):
+    df = summary_frame(snap_date)
+    return export.send(df, "portfolio_summary",
+                       money=[c for c in df.columns if c.endswith(" GBP")])

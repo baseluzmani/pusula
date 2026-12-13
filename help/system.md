@@ -23,7 +23,7 @@ Tables on the Portfolio tabs and some Spending tabs have a small **CSV** button 
 
 - Numbers are plain, with no £ signs, commas or "k". Percentages are decimals: 0.12 means 12%.
 - Full names are used, never the shortened ones on screen. A compact view still downloads every column.
-- Only the Portfolio → Portfolio tab's files include a total row.
+- Only the Portfolio → Portfolio and Portfolio → Summary files include a total row.
 
 ## Restarting and updating {#updating}
 

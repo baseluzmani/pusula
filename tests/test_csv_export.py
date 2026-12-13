@@ -248,6 +248,23 @@ def test_breakdown_frames_have_totals(book, which, name):
         assert last["Weight"] == pytest.approx(1.0)
 
 
+def test_summary_frame_has_totals(book):
+    from pages import portfolio_summary as m
+    rows, _snap, total, _label = m._data(SNAP)
+    df = m.summary_frame(SNAP)
+    body, last = df.iloc[:-1], df.iloc[-1]
+    assert list(body["fund_id"]) == [r["fund_id"] for r in rows]
+    assert last["Fund"] == "TOTAL"
+    assert last["Value GBP"] == pytest.approx(total)
+    assert body["Weight"].sum() == pytest.approx(1.0)
+    assert last["Change GBP"] == pytest.approx(body["Change GBP"].sum())
+    bae = body.set_index("fund_id").loc["YF:BAE.L"]        # sold since
+    assert bae["Change %"] == pytest.approx(-1.0)
+    plain = m.summary_frame("none")
+    assert "Change GBP" not in plain.columns
+    assert plain.iloc[-1]["Fund"] == "TOTAL"
+
+
 # --- the other Portfolio tabs: no totals ------------------------------------
 
 def test_pnl_frame(book):
@@ -360,6 +377,7 @@ def _ids(component, out):
 
 EXPECTED = {
     "portfolio_holdings": {"pf-hold", "pf-bycat", "pf-bytype", "pf-byacc"},
+    "portfolio_summary": {"psum"},
     "portfolio_pnl": {"pnl"},
     "pnl_analysis": {"basket-table", "basket-capital"},
     "portfolio_txns": {"ptx"},
