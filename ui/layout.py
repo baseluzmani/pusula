@@ -15,14 +15,20 @@ def page_header(title: str, subtitle: str = ""):
     )
 
 
-def card(title: str, *children, help_key: str | None = None):
+def card(title: str, *children, help_key: str | None = None,
+         export_id: str | None = None, export_tip: str | None = None):
     """A card with a title. help_key adds the (i) icon for that help entry
-    (help/*.md, see core/help.py)."""
+    (help/*.md, see core/help.py); export_id adds a CSV button at the right
+    of the title (ui/export.py)."""
     if help_key:
         from ui.help import help_title
         head = help_title(title, help_key)
     else:
         head = html.Div(title, style=theme.CARD_TITLE)
+    if export_id:
+        from ui import export
+        head = export.with_csv(head, export_id,
+                               export_tip or "Download this table as CSV")
     return html.Div([head, *children], style=theme.CARD)
 
 

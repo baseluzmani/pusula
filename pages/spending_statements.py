@@ -29,6 +29,7 @@ from dash import (html, dcc, dash_table, callback, Input, Output, State, ctx,
 from core import theme, spending as sp
 from core.repo import spending as repo
 from ui.help import help_title
+from ui import export
 from ui.spend import (TABLE, money_cells, money_col, btn, field, bar, header,
                       message, gbp, assign_bar, register_subcategories,
                       split_panel, register_split, remember_rule, NOTE)
@@ -321,14 +322,22 @@ def _pick(_clicks, selected):
     return no_update
 
 
-def _cats(rows: pd.DataFrame):
-    """Spending by category for one statement - split lines by part."""
+def _cat_totals(rows: pd.DataFrame):
+    """Spending by category for one statement, split lines by part, largest
+    first. Empty when there is no spending. Shared with the CSV."""
     parts = repo.expanded(rows)
     spend = parts[parts["amount"] < 0]
     if spend.empty:
+        return pd.Series(dtype=float)
+    return (spend.assign(category=spend["category"].fillna("(unassigned)"))
+            .groupby("category")["amount"].sum().sort_values())
+
+
+def _cats(rows: pd.DataFrame):
+    """Spending by category for one statement - split lines by part."""
+    t = _cat_totals(rows)
+    if t.empty:
         return html.Div("No spending on this statement.", style=NOTE)
-    t = (spend.assign(category=spend["category"].fillna("(unassigned)"))
-         .groupby("category")["amount"].sum().sort_values())
     total = float(t.sum())
     cell = {"padding": "3px 10px", "fontSize": "12px",
             "borderBottom": f"1px solid {theme.LINE_SOFT}"}
@@ -341,7 +350,11 @@ def _cats(rows: pd.DataFrame):
                                                     "fontWeight": 700}),
                          html.Td(gbp(total), style={**num, "fontWeight": 700}),
                          html.Td("")]))
-    return html.Div([help_title("Spending by category", "spending.statements.by-category"),
+    return html.Div([export.with_csv(
+                         help_title("Spending by category",
+                                    "spending.statements.by-category"),
+                         f"{P}-cats", "Download this statement's spending by "
+                         "category as CSV"),
                      html.Table(html.Tbody(body))])
 
 
@@ -500,3 +513,35 @@ def _open_split(n, selected):
     if not selected or len(selected) != 1:
         return no_update, message("Tick one line to split.", ok=False)
     return {"id": int(selected[0]), "nonce": n}, ""
+
+
+# --- CSV export (ui/export.py) ------------------------------------------------
+
+def cats_frame(sid):
+    """(frame, file name) for one statement's spending by category, or None.
+    Signed as stored (spending negative); Share is a decimal."""
+    if not sid:
+        return None
+    over = repo.statement_overview()
+    hit = over[over["id"] == int(sid)] if not over.empty else over
+    if hit.empty:
+        return None
+    r = hit.iloc[0].to_dict()
+    t = _cat_totals(repo.statement_rows(sid))
+    total = float(t.sum()) if not t.empty else 0.0
+    df = pd.DataFrame({"Category": t.index, "Amount": t.values,
+                       "Share": [v / total if total else None
+                                 for v in t.values]})
+    name = (f"statement_{r['card']}_{str(r['period_from'])[:10]}_"
+            f"{str(r['period_to'])[:10]}_by_category")
+    return df, name
+
+
+@callback(export.download(f"{P}-cats"), export.clicked(f"{P}-cats"),
+          State(f"{P}-sel", "data"), prevent_initial_call=True)
+def _csv_cats(n, sid):
+    got = cats_frame(sid) if n else None
+    if got is None:
+        return no_update
+    df, name = got
+    return export.send(df, name, money=["Amount"])

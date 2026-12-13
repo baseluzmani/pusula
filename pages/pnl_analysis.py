@@ -20,12 +20,14 @@ import re
 
 import pandas as pd
 import plotly.graph_objects as go
-from dash import Input, Output, State, callback, ctx, dash_table, dcc, html
+from dash import (Input, Output, State, callback, ctx, dash_table, dcc,
+                  html, no_update)
 from dash.dash_table.Format import Format, Group, Scheme, Symbol
 
 from core import finance as fin
 from core.repo import portfolio as repo
 from ui.help import help_icon
+from ui import export
 from core import risk as risk_engine
 from core.roce import (
     MIN_DAYS_TO_ANNUALISE,
@@ -518,6 +520,9 @@ def _render_inner() -> html.Div:
                                  "color": "#9ca3af"}),
                 html.Span(help_icon("portfolio.pnl-roci.table"),
                           style={"marginLeft": "10px"}),
+                html.Span(export.csv_button(
+                    PREFIX + "table", "Download the table as CSV (search and "
+                    "Show closed apply)"), style={"marginLeft": "auto"}),
             ], style={"marginBottom": "12px", "display": "flex",
                       "alignItems": "center"}),
 
@@ -559,6 +564,10 @@ def _render_inner() -> html.Div:
             html.Div(id=PREFIX + "note",
                      style={"fontSize": "12px", "color": "#6b7280"}),
 
+            html.Div(export.csv_button(
+                PREFIX + "capital", "Download the basket's daily capital "
+                "employed as CSV, one column per instrument"),
+                     style={"display": "flex", "justifyContent": "flex-end"}),
             dcc.Graph(id=PREFIX + "exposure"),
 
             html.Details([
@@ -621,17 +630,21 @@ def filter_rows(term, n_clicks, _version):
     """
     data = get_data()
     show_closed = bool((n_clicks or 0) % 2)
+    rows = visible_rows(data["rows"], term, show_closed)
+    label = "Hide closed" if show_closed else f"Show closed ({data['n_closed']})"
+    return rows, tooltips(rows), label
 
-    rows = data["rows"]
+
+def visible_rows(rows, term, show_closed):
+    """The rows the table shows: open only unless Show closed is on, then
+    the search. Shared with the CSV export."""
     if not show_closed:
         rows = [r for r in rows if r["status"] == "open"]
     if term:
         t = term.lower()
         rows = [r for r in rows
                 if t in r["_full_name"].lower() or t in r["id"].lower()]
-
-    label = "Hide closed" if show_closed else f"Show closed ({data['n_closed']})"
-    return rows, tooltips(rows), label
+    return rows
 
 
 @callback(
@@ -779,3 +792,98 @@ def update_basket(selected, _version):
     ])
 
     return cards, note, fig, val
+
+
+# --------------------------------------------------------------------------
+# CSV exports (ui/export.py)
+# --------------------------------------------------------------------------
+
+def _date(d):
+    return None if d is None or pd.isna(d) else pd.Timestamp(d).normalize()
+
+
+def table_frame(term, n_clicks) -> pd.DataFrame:
+    """The table as shown (same search, same Show closed), full names and
+    raw numbers. Rates are decimals already (0.059 = 5.9%)."""
+    data = get_data()
+    rows = visible_rows(data["rows"], term, bool((n_clicks or 0) % 2))
+    by_id = data["by_id"]
+    instruments = repo.instruments()
+    out = []
+    for r in rows:
+        p = by_id[r["id"]]
+        inst = instruments.get(p.instrument, {})
+        out.append({
+            "fund_id": p.instrument,
+            "Instrument": p.name,
+            "Status": p.status,
+            "CCY": p.currency,
+            "Price unit": inst.get("price_unit"),
+            "Qty": p.qty,
+            "Net cost": fin.native_cost_value(p.net_cost_native, p.qty,
+                                              p.currency,
+                                              inst.get("price_unit")),
+            "Days deployed": p.days_deployed,
+            "Avg capital GBP": p.avg_capital,
+            "Peak capital GBP": p.peak_capital,
+            "Realised GBP": p.realised,
+            "Unrealised GBP": p.unrealised,
+            "FX P&L GBP": p.fx_pnl,
+            "Total P&L GBP": p.total_pnl,
+            "ROCE": p.roce_total,
+            "ROCE annualised": p.roce_annualised,
+            "Vol": r.get("vol"),
+            "Max DD": r.get("max_dd"),
+            "Sharpe": r.get("sharpe"),
+            "Sortino": r.get("_sortino"),
+            "Last buy": _date(p.last_buy_date),
+            "Days since buy": r.get("last_buy"),
+            "Return since buy": p.ret_since_buy,
+            "Last sell": _date(p.last_sell_date),
+            "Days since sell": r.get("last_sell"),
+            "Return since sell": p.ret_since_sell,
+            "Price date": _date(p.mark_date),
+        })
+    df = pd.DataFrame(out)
+    for col in ("Days since buy", "Days since sell"):
+        if col in df:
+            df[col] = df[col].astype("Int64")      # whole days, blank if none
+    return df
+
+
+def capital_frame(selected) -> pd.DataFrame | None:
+    """The basket chart's series: daily capital employed (book cost, GBP)
+    per selected instrument. None when nothing is ticked."""
+    data = get_data()
+    by_id = data["by_id"]
+    chosen = [by_id[i] for i in (selected or []) if i in by_id]
+    if not chosen:
+        return None
+    b = aggregate(chosen)
+    contrib = sorted(chosen, key=lambda p: p.capital_days, reverse=True)
+    cols = {p.name: p.daily_book.reindex(b.daily_book.index).fillna(0.0)
+            for p in contrib}
+    df = pd.DataFrame(cols, index=b.daily_book.index)
+    df.index = pd.to_datetime(df.index)
+    return df.rename_axis("Date").reset_index()
+
+
+@callback(export.download(PREFIX + "table"), export.clicked(PREFIX + "table"),
+          State(PREFIX + "search", "value"),
+          State(PREFIX + "toggle-closed", "n_clicks"),
+          prevent_initial_call=True)
+def _csv_table(_n, term, n_clicks):
+    df = table_frame(term, n_clicks)
+    return export.send(df, "pnl_roci",
+                       money=[c for c in df.columns if c.endswith(" GBP")])
+
+
+@callback(export.download(PREFIX + "capital"),
+          export.clicked(PREFIX + "capital"),
+          State(PREFIX + "selected", "data"), prevent_initial_call=True)
+def _csv_capital(_n, selected):
+    df = capital_frame(selected)
+    if df is None:
+        return no_update
+    return export.send(df, "pnl_roci_capital_employed",
+                       money=[c for c in df.columns if c != "Date"])

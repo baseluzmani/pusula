@@ -33,6 +33,7 @@ from core import theme, spending as sp
 from core.repo import settings
 from core.repo import spending as repo
 from ui.help import help_title
+from ui import export
 from ui.spend import (TABLE, money_cells, money_col, btn, field, bar, header,
                       message, gbp, assign_bar, register_subcategories,
                       select_rows, split_panel, register_split, remember_rule,
@@ -139,7 +140,10 @@ def render():
         split_panel(P),
 
         html.Div([
-            help_title("All pending lines", "spending.manual-queue.all"),
+            export.with_csv(help_title("All pending lines",
+                                       "spending.manual-queue.all"),
+                            f"{P}-all", "Download the pending lines shown as "
+                            "CSV (filters apply)"),
             assign_bar(P, "Assign to selected", note=True, extra=[
                 html.Button("Select all", id=f"{P}-all", n_clicks=0,
                             style=btn()),
@@ -516,3 +520,32 @@ def _remember(selected, data, kw, cat, sub, note) -> str:
         return (f"{said[:-1]}; it also placed {len(more)} more pending "
                 f"row{'s' * (len(more) != 1)}.")
     return said
+
+
+# --- CSV export (ui/export.py) ------------------------------------------------
+
+def pending_frame(group, date_from, date_to, search, old) -> pd.DataFrame:
+    """The pending lines as filtered, same columns as the table plus the id,
+    so a worked copy can be matched back."""
+    df = _rows(group, date_from, date_to, search, old)
+    if df.empty:
+        return pd.DataFrame(columns=["id", "Date", "Card", "Description",
+                                     "Amount", "Group", "Note"])
+    return pd.DataFrame({
+        "id": df["id"].astype("Int64"),
+        "Date": df["date"],
+        "Card": df["card"],
+        "Description": df["description"],
+        "Amount": df["amount"],
+        "Group": df["group"],
+        "Note": df["note"].where(df["note"].map(lambda v: isinstance(v, str)),
+                                 ""),
+    })
+
+
+@callback(export.download(f"{P}-all"), export.clicked(f"{P}-all"),
+          *[State(i.component_id, i.component_property) for i in FILTERS],
+          prevent_initial_call=True)
+def _csv(_n, group, date_from, date_to, search, old):
+    df = pending_frame(group, date_from, date_to, search, old)
+    return export.send(df, "spending_pending", money=["Amount"])

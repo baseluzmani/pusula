@@ -25,6 +25,7 @@ from core import theme, finance as fin
 from core.repo import portfolio as repo
 from core.roce import MIN_DAYS_TO_ANNUALISE, roce_map
 from ui.help import help_title
+from ui import export
 
 def render():
     return html.Div([
@@ -42,7 +43,10 @@ def render():
                             style=_btn(False)),
                 html.Button("Compact view", id="pnl-compact-btn", n_clicks=0,
                             style=_btn(False, alt=True)),
-            ], style={"display": "flex", "gap": "8px"}),
+                export.csv_button("pnl", "Download the P&L table as CSV "
+                                  "(all columns, closed rows if shown)"),
+            ], style={"display": "flex", "gap": "8px",
+                      "alignItems": "center"}),
         ], style={"display": "flex", "justifyContent": "space-between",
                   "alignItems": "flex-start", "marginBottom": "14px"}),
 
@@ -92,34 +96,10 @@ def _toggle_compact(_, state):
     Input("pnl-closed", "data"), Input("pnl-compact", "data"),
 )
 def _table(show_closed, compact):
-    instruments = repo.instruments()
-    txns = repo.transactions()
-    if txns.empty:
-        return _msg("No transactions found.")
-
-    # Only the funds the ledger mentions, plus the FX crosses fx_rates reads.
-    # Composites are priced from the table too, so they come in by name.
-    wanted = set(txns["fund_id"]) | {"YF:GBPUSD=X", "YF:GBPTRY=X"}
-    prices = repo.prices(fund_ids=wanted)
-    if txns.empty:
-        return _msg("No transactions found.")
-
-    rates = fin.fx_rates(prices)
-    gbpusd = rates["USD"]
-    price_map = fin.latest_price_map(prices)
-    
-    ret_map = fin.returns_map(prices)
-    # Recomputed every render like everything else on this page, so a newly
-    # entered transaction is reflected immediately.
-    roce_by_id = roce_map()
-
-    rows = _compute(txns, instruments, price_map, rates, gbpusd)
-    
-    if not rows:
-        return _msg("No positions to show.")
-
-    df = pd.DataFrame(rows).sort_values("current_value", ascending=False,
-                                        na_position="last")
+    d = _data()
+    if isinstance(d, str):
+        return _msg(d)
+    df, instruments, price_map, ret_map, rates, roce_by_id = d
     open_df = df[df["qty"] > 0]
     closed_df = df[df["qty"] == 0]
 
@@ -151,6 +131,38 @@ def _table(show_closed, compact):
 
     return html.Table([_header(compact), html.Tbody(body)],
                       style={"width": "100%", "borderCollapse": "collapse"})
+
+def _data():
+    """Everything the table is drawn from, shared with its CSV:
+    (positions sorted by value, instruments, price_map, ret_map, rates,
+    roce_by_id), or a message string when there is nothing to show."""
+    instruments = repo.instruments()
+    txns = repo.transactions()
+    if txns.empty:
+        return "No transactions found."
+
+    # Only the funds the ledger mentions, plus the FX crosses fx_rates reads.
+    # Composites are priced from the table too, so they come in by name.
+    wanted = set(txns["fund_id"]) | {"YF:GBPUSD=X", "YF:GBPTRY=X"}
+    prices = repo.prices(fund_ids=wanted)
+
+    rates = fin.fx_rates(prices)
+    gbpusd = rates["USD"]
+    price_map = fin.latest_price_map(prices)
+
+    ret_map = fin.returns_map(prices)
+    # Recomputed every render like everything else on this page, so a newly
+    # entered transaction is reflected immediately.
+    roce_by_id = roce_map()
+
+    rows = _compute(txns, instruments, price_map, rates, gbpusd)
+    if not rows:
+        return "No positions to show."
+
+    df = pd.DataFrame(rows).sort_values("current_value", ascending=False,
+                                        na_position="last")
+    return df, instruments, price_map, ret_map, rates, roce_by_id
+
 
 def _compute(txns, instruments, price_map, rates, gbpusd):
     rows = []
@@ -291,6 +303,8 @@ def _row(r, instruments, price_map, ret_map, rates, ranges, compact, closed, roc
                             "color": theme.INK, "whiteSpace": "nowrap"})
 
     val = r["current_value"]
+    if val is not None and pd.isna(val):
+        val = None          # a closed position's value arrives as NaN
     d1_gbp = (val * r1d / 100) if (val and r1d is not None) else None
     d1_c = html.Td(f"{d1_gbp:+,.0f}" if d1_gbp is not None else "\u2014",
                    style=_num_td(theme.POSITIVE if (r1d or 0) >= 0
@@ -397,3 +411,77 @@ def _totals(all_df, ret_map, compact):
 def _msg(text):
     return html.P(text, style={"color": theme.NEUTRAL, "fontSize": "12px",
                                "padding": "14px"})
+
+
+# --- CSV export (ui/export.py) ----------------------------------------------
+# Same _data() as the table. Always the full column set - compact is a view
+# choice - and closed positions only when "Show closed" is on.
+
+PERIODS = ("1D", "1W", "1M", "3M", "YTD")
+
+
+def _roce(pos, attr):
+    """As the table: blank when the engine has nothing meaningful to say."""
+    if pos is None or pos.error or not pos.capital_days:
+        return None
+    return getattr(pos, attr)
+
+
+def _net_cost(pos, inst):
+    """Net cost per unit on the price's own scale, as the table shows it."""
+    if pos is None or pos.error:
+        return None
+    return fin.native_cost_value(pos.net_cost_native, pos.qty, pos.currency,
+                                 inst.get("price_unit"))
+
+
+def pnl_frame(show_closed) -> pd.DataFrame:
+    d = _data()
+    if isinstance(d, str):
+        return pd.DataFrame()
+    df, instruments, price_map, ret_map, _rates, roce_by_id = d
+    parts = [df[df["qty"] > 0]]
+    if show_closed:
+        parts.append(df[df["qty"] == 0])
+    out = []
+    for r in pd.concat(parts).to_dict("records"):
+        fid = r["fund_id"]
+        inst = instruments.get(fid, {})
+        pos = roce_by_id.get(fid)
+        rr = ret_map.get(fid, {})
+        value = r["current_value"]
+        r1d = rr.get("1D")
+        closed = r["qty"] == 0
+        line = {
+            "fund_id": fid,
+            "Fund": r["Fund"],
+            "Category": r["Category"],
+            "Status": "closed" if closed else "open",
+            "CCY": inst.get("currency", "GBP"),
+            "Price unit": inst.get("price_unit", "pound"),
+            "Price": price_map.get(fid),
+            "Net cost": _net_cost(pos, inst),
+            "Qty": r["qty"],
+            "Value GBP": value,
+            "Cost basis GBP": r["cost_basis"],
+            "Realised GBP": r["realised"],
+            "Dividends GBP": r["dividends"],
+            "Unrealised GBP": r["unrealised"],
+            "P&L GBP": r["pnl"],
+            "ROCE": _roce(pos, "roce_total"),
+            "ROCE annualised": _roce(pos, "roce_annualised"),
+            "1D GBP": (value * r1d / 100) if (value and r1d is not None)
+                      else None,
+        }
+        for period in PERIODS:
+            line[f"{period} %"] = export.pct(rr.get(period))
+        out.append(line)
+    return pd.DataFrame(out)
+
+
+@callback(export.download("pnl"), export.clicked("pnl"),
+          State("pnl-closed", "data"), prevent_initial_call=True)
+def _csv(_n, show_closed):
+    df = pnl_frame(show_closed)
+    return export.send(df, "pnl",
+                       money=[c for c in df.columns if c.endswith(" GBP")])

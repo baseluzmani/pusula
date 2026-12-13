@@ -16,12 +16,13 @@ from __future__ import annotations
 from collections import defaultdict
 
 import dash
-from dash import html, callback, Input, Output
+from dash import html, callback, Input, Output, State
 import pandas as pd
 
 from core import theme, finance as fin, valuation as val
 from core.repo import portfolio as repo
 from ui.help import help_title
+from ui import export
 
 # Composite definitions and account mappings come from FTScrapper's config,
 # loaded by file path - a plain `import config` fails from Pusula.
@@ -46,8 +47,14 @@ def render():
                          style={"fontSize": "12px", "color": theme.SLATE,
                                 "marginTop": "2px"}),
             ]),
-            html.Span(id="pac-total", style={"fontSize": "20px",
-                      "fontWeight": 700, "color": theme.INK, **theme.NUM}),
+            html.Div([
+                export.csv_button("pac", "Download every account's holdings "
+                                  "and cash as one CSV"),
+                html.Span(id="pac-total", style={"fontSize": "20px",
+                          "fontWeight": 700, "color": theme.INK,
+                          **theme.NUM}),
+            ], style={"display": "flex", "alignItems": "center",
+                      "gap": "14px"}),
         ], style={**theme.CARD, "display": "flex",
                   "justifyContent": "space-between", "alignItems": "center",
                   "marginBottom": "12px"}),
@@ -58,6 +65,24 @@ def render():
 @callback(Output("pac-body", "children"), Output("pac-total", "children"),
           Input("pf-tabs", "value"))
 def _accounts(_tab):
+    d = _data()
+    if d is None:
+        return _msg("No accounts found."), ""
+    accounts, by_account, cash_by_account, rates = d
+
+    sections, grand = [], 0.0
+    for account in accounts:
+        section, total = _section(account, by_account.get(account, []),
+                                  cash_by_account.get(account, []), rates)
+        sections.append(section)
+        grand += total
+
+    return html.Div(sections), f"\u00A3{grand:,.0f}"
+
+
+def _data():
+    """(accounts in display order, holdings by account, cash by account,
+    rates), or None when there is nothing. Shared with the CSV."""
     instruments = repo.instruments()
     prices = repo.latest_prices()
     rates = fin.fx_rates(prices)
@@ -97,16 +122,8 @@ def _accounts(_tab):
     accounts = sorted(set(by_account) | set(cash_by_account),
                       key=lambda a: (a is None, str(a)))
     if not accounts:
-        return _msg("No accounts found."), ""
-
-    sections, grand = [], 0.0
-    for account in accounts:
-        section, total = _section(account, by_account.get(account, []),
-                                  cash_by_account.get(account, []), rates)
-        sections.append(section)
-        grand += total
-
-    return html.Div(sections), f"\u00A3{grand:,.0f}"
+        return None
+    return accounts, by_account, cash_by_account, rates
 
 
 def _pnl_by_fund(instruments, price_map, gbpusd, rates):
@@ -246,3 +263,49 @@ def _num(text, colour, weight=400):
 def _msg(text):
     return html.P(text, style={"color": theme.NEUTRAL, "fontSize": "12px",
                                "padding": "14px"})
+
+
+# --- CSV export (ui/export.py) ----------------------------------------------
+
+def accounts_frame() -> pd.DataFrame:
+    """Every account's holdings then cash, in screen order, one CSV. Cost and
+    P&L are the whole position's, as on screen."""
+    d = _data()
+    if d is None:
+        return pd.DataFrame()
+    accounts, by_account, cash_by_account, rates = d
+    out = []
+    for account in accounts:
+        name = str(account or "Unassigned")
+        for h in sorted(by_account.get(account, []),
+                        key=lambda x: val.clean(x["value"]) or 0,
+                        reverse=True):
+            out.append({
+                "Account": name, "Line": "Holding", "fund_id": h["fund_id"],
+                "Fund": h["name"],
+                "Category": None if h["category"] == "\u2014" else h["category"],
+                "Qty": h["units"], "Value GBP": h["value"],
+                "Cost GBP": h["cost"], "P&L GBP": h["pnl"],
+                "P&L %": export.pct(h["pnl_pct"]),
+                "Cash CCY": None, "Cash amount": None,
+            })
+        for c in cash_by_account.get(account, []):
+            amount = float(c.get("amount") or 0)
+            curr = c.get("currency", "GBP")
+            out.append({
+                "Account": name, "Line": "Cash", "fund_id": None,
+                "Fund": f"Cash ({curr})", "Category": "Cash", "Qty": None,
+                "Value GBP": val.cash_to_gbp(amount, curr, rates),
+                "Cost GBP": None, "P&L GBP": None, "P&L %": None,
+                "Cash CCY": curr, "Cash amount": amount,
+            })
+    return pd.DataFrame(out)
+
+
+@callback(export.download("pac"), export.clicked("pac"),
+          prevent_initial_call=True)
+def _csv(_n):
+    df = accounts_frame()
+    return export.send(df, "accounts",
+                       money=[c for c in df.columns if c.endswith(" GBP")]
+                       + ["Cash amount"])

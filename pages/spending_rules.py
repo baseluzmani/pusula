@@ -40,6 +40,7 @@ from dash import (html, dcc, dash_table, callback, Input, Output, State, ctx,
 from core import theme, spending as sp
 from core.repo import spending as repo
 from ui.layout import card
+from ui import export
 from ui.spend import (TABLE, btn, field, bar, header, message, INPUT, NOTE,
                       category_options, register_subcategories, money_col,
                       money_cells)
@@ -146,7 +147,9 @@ def render():
                      **TABLE),
              ], id=f"{P}-pv", style={"display": "none", "marginTop": "14px",
                                      "paddingTop": "14px",
-                                     "borderTop": f"1px solid {theme.LINE}"}), help_key="spending.rules.keyword-rules"),
+                                     "borderTop": f"1px solid {theme.LINE}"}), help_key="spending.rules.keyword-rules",
+             export_id=f"{P}-rules",
+             export_tip="Download the rules shown as CSV (filters apply)"),
 
         card("Categories",
              bar(field("Category", dcc.Dropdown(
@@ -254,6 +257,17 @@ register_subcategories(P)
 
 # --- Rules ---------------------------------------------------------------------
 
+def _filtered_rules(cat, search):
+    """(rules as filtered, count before filtering). Shared with the CSV."""
+    df = repo.rules()
+    total = len(df)
+    if cat:
+        df = df[df["category"] == cat]
+    if search:
+        df = df[df["keyword"].str.contains(search.upper(), regex=False)]
+    return df, total
+
+
 @callback(
     Output(f"{P}-table", "data"),
     Output(f"{P}-count", "children"),
@@ -262,12 +276,7 @@ register_subcategories(P)
     Input(f"{P}-refresh", "data"),
 )
 def _rules(cat, search, _r):
-    df = repo.rules()
-    total = len(df)
-    if cat:
-        df = df[df["category"] == cat]
-    if search:
-        df = df[df["keyword"].str.contains(search.upper(), regex=False)]
+    df, total = _filtered_rules(cat, search)
     data = []
     for r in df.to_dict("records"):
         kind = r["amount_kind"] if isinstance(r["amount_kind"], str) else None
@@ -701,3 +710,32 @@ def _delete_template(_n, selected, data, refresh):
     repo.delete_template(selected[0])
     return (message(f"Deleted '{name}'. Lines split with it keep their "
                     "parts."), (refresh or 0) + 1)
+
+
+# --- CSV export (ui/export.py) ------------------------------------------------
+
+def rules_frame(cat, search) -> pd.DataFrame:
+    """The keyword rules as filtered, in the order they are checked. Amount
+    kind is exact / max (up to), blank for any amount."""
+    df, _ = _filtered_rules(cat, search)
+    kind = df["amount_kind"].where(df["amount_kind"].map(
+        lambda v: isinstance(v, str)), None)
+    return pd.DataFrame({
+        "id": df["id"].astype("Int64"),
+        "Priority": df["priority"],
+        "Keyword": df["keyword"],
+        "Amount kind": kind,
+        "Amount": df["amount"],
+        "Category": df["category"],
+        "Sub-category": df["subcategory"],
+        "Note": df["note"].where(df["note"].map(lambda v: isinstance(v, str)),
+                                 ""),
+    })
+
+
+@callback(export.download(f"{P}-rules"), export.clicked(f"{P}-rules"),
+          State(f"{P}-fcat", "value"), State(f"{P}-search", "value"),
+          prevent_initial_call=True)
+def _csv_rules(_n, cat, search):
+    return export.send(rules_frame(cat, search), "spending_rules",
+                       money=["Amount"])

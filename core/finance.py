@@ -289,6 +289,17 @@ def returns_map(prices: pd.DataFrame, fund_ids=None) -> dict:
         out[fid] = r
     return out
 
+def native_cost_value(value, qty, currency, price_unit):
+    """The number fmt_native_cost shows: a per-unit cost in the instrument's
+    own unit, in pence for a pence-quoted GBP instrument. None when nothing
+    is held. Used by the CSV exports."""
+    if not qty or qty <= 0 or value is None:
+        return None
+    if str(price_unit or "").lower() == "pence" and currency == "GBP":
+        return value * 100
+    return value
+
+
 def fmt_native_cost(value, qty, currency, price_unit) -> str:
     """A per-unit cost in the instrument's own unit, the way its price is shown.
 

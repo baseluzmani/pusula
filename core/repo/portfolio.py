@@ -160,8 +160,8 @@ def transactions_filtered(funds=None, date_from=None, date_to=None,
     has_comm = _has_column("transactions", "commission")
     comm_sql = "t.commission" if has_comm else "0.0 AS commission"
     sql = [f"""
-        SELECT t.fund_id, t.account, t.trade_date, t.type, t.quantity,
-               t.price, t.currency, t.fx_rate, {comm_sql}, i.name,
+        SELECT t.id AS txn_id, t.fund_id, t.account, t.trade_date, t.type,
+               t.quantity, t.price, t.currency, t.fx_rate, {comm_sql}, i.name,
                i.price_unit, i.vehicle
         FROM transactions t
         LEFT JOIN instruments i ON i.fund_id = t.fund_id

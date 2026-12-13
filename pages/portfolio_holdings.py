@@ -16,12 +16,13 @@ no value then, so its whole current value shows as the change.
 from __future__ import annotations
 
 import dash
-from dash import html, dcc, callback, Input, Output
+from dash import html, dcc, callback, Input, Output, State
 import pandas as pd
 
 from core import theme, finance as fin, valuation as val
 from core.repo import portfolio as repo
 from ui.help import help_title
+from ui import export
 
 CURRENCY_SYMBOLS = {"GBP": "\u00A3", "USD": "$", "TRY": "\u20BA"}
 
@@ -61,7 +62,9 @@ def render():
         html.Div([
             # LEFT BOX (Main Table)
             html.Div([
-                help_title("Holdings Detail", "portfolio.portfolio.holdings-detail"),
+                export.with_csv(help_title("Holdings Detail",
+                                           "portfolio.portfolio.holdings-detail"),
+                                "pf-hold"),
                 html.Div(id="pf-holdings")
             ], style={
                 **theme.CARD, 
@@ -79,15 +82,21 @@ def render():
             # RIGHT BOX (Özet Paneller)
             html.Div([
                 html.Div([
-                    help_title("By category", "portfolio.portfolio.by-category"),
+                    export.with_csv(help_title("By category",
+                                               "portfolio.portfolio.by-category"),
+                                    "pf-bycat"),
                     html.Div(id="pf-by-category"),
                 ], style={**theme.CARD, "marginBottom": "12px"}),
                 html.Div([
-                    help_title("By asset type", "portfolio.portfolio.by-asset-type"),
+                    export.with_csv(help_title("By asset type",
+                                               "portfolio.portfolio.by-asset-type"),
+                                    "pf-bytype"),
                     html.Div(id="pf-by-type"),
                 ], style=theme.CARD),
                 html.Div([
-                    help_title("By account", "portfolio.portfolio.by-account"),
+                    export.with_csv(help_title("By account",
+                                               "portfolio.portfolio.by-account"),
+                                    "pf-byacc"),
                     html.Div(id="pf-by-account"),
                 ], style={**theme.CARD, "marginTop": "12px"}),
             ], style={"flex": "1 1 380px", # 380px'i ideal boyut yap ama esnemesine izin ver
@@ -166,28 +175,44 @@ def _with_exits(rows, snap):
     Input("pf-snapshot", "value"),
 )
 def _render(snap_date):
-    snap = repo.snapshot_values(snap_date)
-    rows = _with_exits(_rows(snap_date), snap)
+    rows, snap, total, show, label = _data(snap_date)
     if not rows:
-        return _msg("No holdings found."), "", html.Div(), html.Div()
+        return (_msg("No holdings found."), "", html.Div(), html.Div(),
+                html.Div())
 
-    total = val.total(r.get("value") for r in rows)
-    show = bool(snap)
-    label = (pd.Timestamp(snap_date).strftime("%d %b %Y") if show else None)
-
-    rows.sort(key=lambda r: val.clean(r.get("value")) or 0, reverse=True)
     body = [_holding_row(r, total, snap, show) for r in rows]
     body.append(_totals_row(total, snap, show))
     table = html.Table([_header(label), html.Tbody(body)],
                        style={"width": "100%", "borderCollapse": "collapse"})
 
-    cats = _breakdown(rows, "category", total,
-                      repo.snapshot_category_values(snap_date), show, label)
-    types = _breakdown(rows, "asset_type", total,
-                       repo.snapshot_asset_type_values(snap_date), show, label)
-    accounts = _account_breakdown(total, repo.snapshot_account_values(snap_date),
-                                  show, label)
-    return table, f"\u00A3{total:,.0f}", cats, types, accounts
+    panels = [_breakdown(order, total, grand, snap_values, show, label)
+              for order, grand, snap_values in _panels(rows, snap_date)]
+    return (table, f"\u00A3{total:,.0f}", *panels)
+
+
+def _data(snap_date):
+    """Everything the holdings table is drawn from, shared with its CSV:
+    (rows sorted by value, snapshot values, total, show comparison, label)."""
+    snap = repo.snapshot_values(snap_date)
+    rows = _with_exits(_rows(snap_date), snap)
+    total = val.total(r.get("value") for r in rows) if rows else 0.0
+    show = bool(snap)
+    label = (pd.Timestamp(snap_date).strftime("%d %b %Y") if show else None)
+    rows.sort(key=lambda r: val.clean(r.get("value")) or 0, reverse=True)
+    return rows, snap, total, show, label
+
+
+def _panels(rows, snap_date):
+    """The three breakdown panels as (order, grand, snapshot values), in
+    the order category, asset type, account. grand is None where the Total
+    row is the portfolio total; the account panel totals its own rows."""
+    cat_snap = repo.snapshot_category_values(snap_date)
+    type_snap = repo.snapshot_asset_type_values(snap_date)
+    acc_snap = repo.snapshot_account_values(snap_date)
+    acc_order = _account_grouped(acc_snap)
+    return [(_grouped(rows, "category", cat_snap), None, cat_snap),
+            (_grouped(rows, "asset_type", type_snap), None, type_snap),
+            (acc_order, sum(v for _, v in acc_order), acc_snap)]
 
 
 # --- holdings table -------------------------------------------------------
@@ -289,8 +314,8 @@ def _totals_row(total, snap, show):
 
 # --- breakdown panels -----------------------------------------------------
 
-def _breakdown(rows, key, total, snap_values, show, label):
-    """Value by category or asset type, with optional snapshot comparison."""
+def _grouped(rows, key, snap_values):
+    """[(name, value)] by category or asset type, largest first."""
     grouped = {}
     for r in rows:
         v = val.clean(r.get("value"))
@@ -302,8 +327,16 @@ def _breakdown(rows, key, total, snap_values, show, label):
     for name in snap_values:
         grouped.setdefault(name, 0.0)
 
-    order = sorted(grouped.items(), key=lambda kv: kv[1], reverse=True)
+    return sorted(grouped.items(), key=lambda kv: kv[1], reverse=True)
 
+
+def _breakdown(order, total, grand, snap_values, show, label):
+    """A breakdown panel, with optional snapshot comparison.
+
+    total is the portfolio total the % column divides by; grand, when given,
+    is what the Total row shows instead (the account panel's own sum, which
+    can differ from the holdings total)."""
+    grand = total if grand is None else grand
     head = [html.Th("", style=_bh("left")),
             html.Th("\u00A3k", style=_bh()),
             html.Th("%", style=_bh())]
@@ -315,10 +348,11 @@ def _breakdown(rows, key, total, snap_values, show, label):
     for name, value in order:
         pct = (value / total * 100) if total else None
         cells = [
-            html.Td(name, style={"padding": "3px 6px", "fontSize": "11px",
-                    "color": theme.INK, "whiteSpace": "nowrap",
-                    "maxWidth": "140px", "overflow": "hidden",
-                    "textOverflow": "ellipsis"}),
+            html.Td(name or "\u2014",
+                    style={"padding": "3px 6px", "fontSize": "11px",
+                           "color": theme.INK, "whiteSpace": "nowrap",
+                           "maxWidth": "140px", "overflow": "hidden",
+                           "textOverflow": "ellipsis"}),
             _num(f"{value/1000:,.1f}", theme.INK, 600, pad="3px 6px"),
             _num(f"{pct:.1f}%" if pct is not None else "\u2014", theme.SLATE,
                  pad="3px 6px"),
@@ -338,11 +372,11 @@ def _breakdown(rows, key, total, snap_values, show, label):
           **theme.NUM, "fontWeight": 700,
           "borderTop": f"2px solid {theme.INK}"}
     total_cells = [html.Td("Total", style={**tb, "textAlign": "left"}),
-                   html.Td(f"{total/1000:,.1f}", style=tb),
+                   html.Td(f"{grand/1000:,.1f}", style=tb),
                    html.Td("", style={"borderTop": f"2px solid {theme.INK}"})]
     if show:
         prior_total = val.total(snap_values.values())
-        chg = total - prior_total
+        chg = grand - prior_total
         colour = theme.POSITIVE if chg >= 0 else theme.NEGATIVE
         total_cells += [
             html.Td(f"{prior_total/1000:,.1f}",
@@ -397,8 +431,9 @@ def _msg(text):
     return html.P(text, style={"color": theme.NEUTRAL, "fontSize": "12px",
                                "padding": "14px"})
 
-def _account_breakdown(total, snap_values, show, label):
-    """Current value per account, from the ledger rather than from holdings.
+def _account_grouped(snap_values):
+    """[(account, value)] from the ledger rather than from holdings, largest
+    first.
 
     Holdings carry no account - it lives on the transactions - so this comes
     from account_positions() and is priced the same way the rows above are.
@@ -426,55 +461,111 @@ def _account_breakdown(total, snap_values, show, label):
     for name in snap_values:
         grouped.setdefault(name, 0.0)
 
-    order = sorted(grouped.items(), key=lambda kv: kv[1], reverse=True)
+    return sorted(grouped.items(), key=lambda kv: kv[1], reverse=True)
 
-    head = [html.Th("", style=_bh("left")), html.Th("\u00A3k", style=_bh()),
-            html.Th("%", style=_bh())]
-    if show:
-        head += [html.Th(f"{label} \u00A3k", style=_bh()),
-                 html.Th("Chg", style=_bh())]
 
-    body = []
-    for name, value in order:
-        pct = (value / total * 100) if total else None
-        cells = [
-            html.Td(name or "\u2014",
-                    style={"padding": "3px 6px", "fontSize": "11px",
-                           "color": theme.INK, "whiteSpace": "nowrap",
-                           "maxWidth": "140px", "overflow": "hidden",
-                           "textOverflow": "ellipsis"}),
-            _num(f"{value/1000:,.1f}", theme.INK, 600, pad="3px 6px"),
-            _num(f"{pct:.1f}%" if pct is not None else "\u2014", theme.SLATE,
-                 pad="3px 6px"),
-        ]
+# --- CSV exports (ui/export.py) ---------------------------------------------
+# Built from the same _data() / _panels() the tables are drawn from. This tab
+# is the one place the CSVs carry a totals row.
+
+def _accounts_by_fund():
+    """{fund_id: "Account A; Account B"} from the ledger."""
+    pos = repo.account_positions()
+    out = {}
+    for r in pos.itertuples():
+        out.setdefault(r.fund_id, []).append(str(r.account or "Unassigned"))
+    return {k: "; ".join(sorted(set(v))) for k, v in out.items()}
+
+
+def holdings_frame(snap_date) -> pd.DataFrame:
+    rows, snap, total, show, label = _data(snap_date)
+    accounts = _accounts_by_fund()
+    out = []
+    for r in rows:
+        value = val.clean(r.get("value"))
+        line = {
+            "fund_id": r["fund_id"],
+            "Fund": r["name"],
+            "Category": r.get("category"),
+            "Asset type": r.get("asset_type"),
+            "Accounts": accounts.get(r["fund_id"], ""),
+            "CCY": r.get("currency"),
+            "Price unit": r.get("price_unit"),
+            "Units": r.get("units"),
+            "Price": r.get("native_price"),
+            "Value GBP": value,
+            "Weight": (value / total) if (total and value is not None) else None,
+        }
         if show:
-            prior = val.clean(snap_values.get(name)) or 0.0
-            chg = value - prior
-            colour = theme.POSITIVE if chg >= 0 else theme.NEGATIVE
-            cells += [
-                _num(f"{prior/1000:,.1f}", theme.NEUTRAL, pad="3px 6px"),
-                _num(f"{chg/1000:+,.1f}", colour, 600, pad="3px 6px"),
-            ]
-        body.append(html.Tr(cells,
-                            style={"borderTop": f"1px solid {theme.LINE}"}))
+            line.update(_change(value, val.clean(snap.get(r["fund_id"]))))
+        out.append(line)
+    totals = {"fund_id": "", "Fund": "TOTAL", "Value GBP": total,
+              "Weight": 1.0 if total else None}
+    if show:
+        totals.update(_change(total, val.total(snap.values())))
+    out.append(totals)
+    df = pd.DataFrame(out)
+    if show:
+        df = df.rename(columns={"Snapshot GBP": f"{snap_date[:10]} GBP"})
+    return df
 
-    tb = {"padding": "5px 6px", "fontSize": "11.5px", "textAlign": "right",
-          **theme.NUM, "fontWeight": 700,
-          "borderTop": f"2px solid {theme.INK}"}
-    grand = sum(grouped.values())
-    total_cells = [html.Td("Total", style={**tb, "textAlign": "left"}),
-                   html.Td(f"{grand/1000:,.1f}", style=tb),
-                   html.Td("", style={"borderTop": f"2px solid {theme.INK}"})]
+
+def _change(value, raw_prior):
+    """Snapshot value, change and change % (decimal), as on screen: a missing
+    snapshot entry counts as zero."""
+    prior = raw_prior if raw_prior is not None else 0.0
+    chg = (value - prior) if value is not None else None
+    chg_pct = ((value / prior) - 1) if (prior and value is not None) else None
+    return {"Snapshot GBP": prior, "Change GBP": chg, "Change %": chg_pct}
+
+
+def breakdown_frame(snap_date, which: int, name: str) -> pd.DataFrame:
+    """which: 0 category, 1 asset type, 2 account."""
+    rows, _snap, total, show, _label = _data(snap_date)
+    order, grand, snap_values = _panels(rows, snap_date)[which]
+    grand = total if grand is None else grand
+    out = []
+    for key, value in order:
+        line = {name: key if key is not None else "Unassigned",
+                "Value GBP": value,
+                "Weight": (value / total) if total else None}
+        if show:
+            prior = val.clean(snap_values.get(key)) or 0.0
+            line.update({"Snapshot GBP": prior, "Change GBP": value - prior})
+        out.append(line)
+    totals = {name: "Total", "Value GBP": grand,
+              "Weight": (grand / total) if total else None}
     if show:
         prior_total = val.total(snap_values.values())
-        chg = grand - prior_total
-        colour = theme.POSITIVE if chg >= 0 else theme.NEGATIVE
-        total_cells += [
-            html.Td(f"{prior_total/1000:,.1f}",
-                    style={**tb, "color": theme.NEUTRAL}),
-            html.Td(f"{chg/1000:+,.1f}", style={**tb, "color": colour}),
-        ]
-    body.append(html.Tr(total_cells))
+        totals.update({"Snapshot GBP": prior_total,
+                       "Change GBP": grand - prior_total})
+    out.append(totals)
+    df = pd.DataFrame(out)
+    if show:
+        df = df.rename(columns={"Snapshot GBP": f"{snap_date[:10]} GBP"})
+    return df
 
-    return html.Table([html.Thead(html.Tr(head)), html.Tbody(body)],
-                      style={"width": "100%", "borderCollapse": "collapse"})
+
+def _money(df):
+    return [c for c in df.columns if c.endswith(" GBP")]
+
+
+@callback(export.download("pf-hold"), export.clicked("pf-hold"),
+          State("pf-snapshot", "value"), prevent_initial_call=True)
+def _csv_holdings(_n, snap_date):
+    df = holdings_frame(snap_date)
+    return export.send(df, "portfolio_holdings", money=_money(df))
+
+
+def _register_breakdown(export_id, which, name, file_name):
+    @callback(export.download(export_id), export.clicked(export_id),
+              State("pf-snapshot", "value"), prevent_initial_call=True)
+    def _csv(_n, snap_date):
+        df = breakdown_frame(snap_date, which, name)
+        return export.send(df, file_name, money=_money(df))
+    return _csv
+
+
+_register_breakdown("pf-bycat", 0, "Category", "portfolio_by_category")
+_register_breakdown("pf-bytype", 1, "Asset type", "portfolio_by_asset_type")
+_register_breakdown("pf-byacc", 2, "Account", "portfolio_by_account")

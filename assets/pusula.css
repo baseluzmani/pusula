@@ -588,3 +588,24 @@ select {
   border-top: none;
   margin-top: 0;
 }
+
+/* CSV export button beside a table title (ui/export.py) */
+.csv-btn {
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 14px;
+  color: var(--slate);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  cursor: pointer;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.csv-btn:hover {
+  color: var(--needle);
+  border-color: var(--needle);
+}

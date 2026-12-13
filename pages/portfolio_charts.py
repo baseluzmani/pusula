@@ -20,13 +20,14 @@ Property arrives as a single net slice, the way cash already did.
 from __future__ import annotations
 
 import dash
-from dash import html, dcc, callback, Input, Output
+from dash import html, dcc, callback, Input, Output, State, no_update
 import pandas as pd
 import plotly.graph_objects as go
 
 from core import theme, finance as fin, valuation as val
 from core.repo import portfolio as repo
 from ui.help import help_title
+from ui import export
 
 
 def _threshold():
@@ -85,12 +86,18 @@ def _date_picker(picker_id):
     ], style={"display": "flex", "alignItems": "center"})
 
 
-def _card_head(title, picker_id=None, help_key=None):
+def _card_head(title, picker_id=None, help_key=None, export_id=None):
     left = (help_title(title, help_key) if help_key
             else html.Div(title, style=theme.CARD_TITLE))
     if picker_id is None:
         return left
-    return html.Div([left, _date_picker(picker_id)],
+    right = _date_picker(picker_id)
+    if export_id:
+        right = html.Div([right, export.csv_button(
+            export_id, "Download the chart's data as CSV (from the date "
+            "picked)")], style={"display": "flex", "alignItems": "center",
+                                "gap": "12px"})
+    return html.Div([left, right],
                     style={"display": "flex",
                            "justifyContent": "space-between",
                            "alignItems": "center"})
@@ -118,13 +125,14 @@ def render():
 
         html.Div([
             _card_head("Net worth history", "pch-networth-from",
-                       "portfolio.charts.networth"),
+                       "portfolio.charts.networth", export_id="pch-networth"),
             dcc.Graph(id="pch-networth", config={"displayModeBar": False}),
         ], style={**theme.CARD, "marginBottom": "12px"}),
 
         html.Div([
             _card_head("Portfolio value by category", "pch-categories-from",
-                       "portfolio.charts.by-category"),
+                       "portfolio.charts.by-category",
+                       export_id="pch-categories"),
             html.Div("Categories below "
                      f"{_threshold():.0%} of the latest total are grouped "
                      "as Other. Click a legend entry to hide it.",
@@ -325,16 +333,24 @@ def _breakdown_table(types, grouped, total, offset=None, dropped=None):
 
 # --- net worth ------------------------------------------------------------
 
+def _networth_data(since):
+    """The net worth series from the date picked; None when there is no
+    history at all. Shared with the CSV."""
+    df = repo.networth_history()
+    if df.empty:
+        return None
+    if since:
+        df = df[df["date"] >= since[:10]]
+    return df
+
+
 @callback(Output("pch-networth", "figure"),
           Input("pf-tabs", "value"),
           Input("pch-networth-from", "date"))
 def _networth(_tab, since):
-    df = repo.networth_history()
-    if df.empty:
+    df = _networth_data(since)
+    if df is None:
         return _blank("No net worth history yet")
-
-    if since:
-        df = df[df["date"] >= since[:10]]
     if df.empty:
         return _blank("No net worth history in that range")
 
@@ -533,3 +549,37 @@ def _blank(msg):
     fig.update_layout(height=320, plot_bgcolor="white", paper_bgcolor="white",
                       margin=dict(l=40, r=40, t=10, b=40))
     return fig
+
+
+# --- CSV exports (ui/export.py) ---------------------------------------------
+
+@callback(export.download("pch-networth"), export.clicked("pch-networth"),
+          State("pch-networth-from", "date"), prevent_initial_call=True)
+def _csv_networth(_n, since):
+    df = _networth_data(since)
+    if df is None or df.empty:
+        return no_update
+    out = pd.DataFrame({"Date": pd.to_datetime(df["date"]),
+                        "Net worth GBP": df["value"]})
+    return export.send(out, "net_worth_history", money=["Net worth GBP"])
+
+
+def categories_frame(since):
+    """The stacked chart's data: one row per snapshot date, one column per
+    category as charted (small ones grouped as Other), largest first."""
+    pivot, cols = _category_pivot(since)
+    if pivot is None:
+        return None
+    out = pivot[cols].copy()
+    out.index = pd.to_datetime(out.index)
+    return out.rename_axis("Date").reset_index()
+
+
+@callback(export.download("pch-categories"), export.clicked("pch-categories"),
+          State("pch-categories-from", "date"), prevent_initial_call=True)
+def _csv_categories(_n, since):
+    df = categories_frame(since)
+    if df is None:
+        return no_update
+    return export.send(df, "value_by_category",
+                       money=[c for c in df.columns if c != "Date"])

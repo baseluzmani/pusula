@@ -23,6 +23,7 @@ from core.repo import spending as repo
 from ui import figures
 from ui.layout import placeholder
 from ui.spend import bar, field, header, NOTE
+from ui import export
 
 MONTHS = sp.MONTHS
 UNASSIGNED = "(unassigned)"
@@ -76,7 +77,14 @@ def render():
                     options=repo.card_names(active_only=False), style=multi),
                     width="220px"),
             ),
-            html.Div(info, style={**NOTE, "marginTop": "10px"}),
+            html.Div([
+                html.Div(info, style=NOTE),
+                export.csv_button("sp-ov", "Download spending by category, "
+                                  "sub-category and month as CSV (filters "
+                                  "apply)"),
+            ], style={"display": "flex", "alignItems": "center",
+                      "justifyContent": "space-between",
+                      "marginTop": "10px"}),
         ], style=theme.CARD),
         html.Div(id="sp-ov-body", style=theme.CARD),
         dcc.Store(id="sp-ov-open", data=[]),
@@ -256,3 +264,44 @@ def _toggle(clicks, open_keys):
     else:
         open_keys.append(key)
     return open_keys
+
+
+# --- CSV export (ui/export.py) ------------------------------------------------
+
+SECTIONS = (("spend", "Spending"), ("income", "Income"), ("pending", "Pending"))
+
+
+def month_frame(year, show, xcat, xsub, xcard) -> pd.DataFrame:
+    """The pivot at sub-category level, every category opened, whichever
+    view is showing. Signed as stored: spending negative. No total row."""
+    frames = dict(zip(("spend", "income", "pending"),
+                      _frames(year, show, xcat, xsub, xcard)))
+    out = []
+    for kind, label in SECTIONS:
+        df = frames[kind]
+        if df.empty:
+            continue
+        subs = sp.month_table(df, ["category", "subcategory"])
+        order = {c: i for i, c in enumerate(_order(set(subs["category"])))}
+        subs = (subs.assign(_o=subs["category"].map(order))
+                .sort_values(["_o", "subcategory"]).drop(columns="_o"))
+        subs.insert(0, "Section", label)
+        out.append(subs)
+    if not out:
+        return pd.DataFrame(columns=["Section", "category", "subcategory",
+                                     *MONTHS, "Total"])
+    df = pd.concat(out, ignore_index=True)
+    return df.rename(columns={"category": "Category",
+                              "subcategory": "Sub-category"})
+
+
+@callback(export.download("sp-ov"), export.clicked("sp-ov"),
+          State("sp-ov-year", "value"), State("sp-ov-show", "value"),
+          State("sp-ov-xcat", "value"), State("sp-ov-xsub", "value"),
+          State("sp-ov-xcard", "value"), prevent_initial_call=True)
+def _csv(_n, year, show, xcat, xsub, xcard):
+    if not year:
+        return no_update
+    df = month_frame(year, show, xcat, xsub, xcard)
+    return export.send(df, f"spending_by_month_{year}",
+                       money=[*MONTHS, "Total"])
