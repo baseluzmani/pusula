@@ -609,3 +609,109 @@ select {
   color: var(--needle);
   border-color: var(--needle);
 }
+
+
+/* --- Tools ------------------------------------------------------------- */
+/* Forms wrap on a narrow screen (ui/tools.py). */
+.tools-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.tools-textarea {
+  resize: vertical;
+}
+
+/* Saved transcripts: one tappable row each. */
+.yt-item {
+  padding: 10px 12px;
+  border-bottom: 1px solid #F0F3F7;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.yt-item:hover {
+  background: #F6F7F9;
+}
+
+.yt-item.selected {
+  background: #EEF4FB;
+}
+
+.yt-title,
+.yt-view-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1F2937;
+  overflow-wrap: anywhere;
+}
+
+.yt-view-title {
+  font-size: 15px;
+  text-decoration: none;
+}
+
+.yt-view-title:hover {
+  text-decoration: underline;
+}
+
+.yt-meta {
+  font-size: 11.5px;
+  color: #6B7891;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.yt-actions {
+  margin: 12px 0 10px;
+}
+
+.yt-text {
+  font-size: 12.5px;
+  resize: vertical;
+}
+
+/* Copy feedback, set by assets/tools.js. */
+.copy-btn.copied::after {
+  content: " ✓";
+}
+
+.copy-btn.copy-failed::after {
+  content: " - failed, select the text and copy";
+  font-weight: 500;
+}
+
+@media (max-width: 720px) {
+  .tools-page {
+    padding: 14px 10px !important;
+  }
+
+  .tools-row > .tools-field {
+    flex: 1 1 100% !important;
+    min-width: 0 !important;
+  }
+
+  .tools-btn {
+    width: 100%;
+    padding: 12px 16px !important;
+    font-size: 15px !important;
+  }
+
+  .yt-actions > .tools-btn {
+    flex: 1 1 30%;
+    width: auto;
+  }
+
+  /* 16px stops phones zooming in when a box is tapped */
+  .tools-textarea,
+  .tools-input,
+  .yt-text {
+    font-size: 16px !important;
+  }
+
+  .yt-text {
+    height: 220px !important;
+  }
+}

@@ -51,7 +51,8 @@ from pathlib import Path
 HELP_DIR = Path(__file__).resolve().parents[1] / "help"
 
 # Top-bar sections in their nav order, with the file each lives in.
-SECTIONS = ["portfolio", "markets", "indicators", "spending", "etf", "data"]
+SECTIONS = ["portfolio", "markets", "indicators", "spending", "etf", "data",
+            "tools"]
 SPECIAL = {"definitions": "def", "system": "system"}
 
 _HEADING = re.compile(r"^(#{1,3})\s+(.*?)\s*(?:\{#([\w-]+)\})?\s*$")
@@ -189,7 +190,7 @@ def section_for_path(path: str | None) -> str | None:
 
 def topic_for(path: str | None, tab_label: str | None) -> str | None:
     """Key of the open tab, from the URL and the selected tab's label; the
-    section if the tab has no entry; None off the six sections."""
+    section if the tab has no entry; None off the top-bar sections."""
     section = section_for_path(path)
     if section is None:
         return None

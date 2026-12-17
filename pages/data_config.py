@@ -63,6 +63,7 @@ def render():
                 html.Div(f"DB_PATH — {config.DB_PATH}"),
                 html.Div(f"INBOX_DIR — {config.INBOX_DIR}"),
                 html.Div(f"SCRIPTS_DIR — {config.SCRIPTS_DIR}"),
+                html.Div(f"TRANSCRIPTS_DIR — {config.TRANSCRIPTS_DIR}"),
                 html.Div(f"PORT — {config.PORT}"),
             ], style={"fontSize": "12.5px", "lineHeight": "1.8", **theme.NUM}),
         ]), help_key="data.config.fixed"),

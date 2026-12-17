@@ -32,6 +32,9 @@ IMPORT_DIR  = ROOT / "data" / "etf_holdings_import" / "input"
 ARCHIVE_DIR = ROOT / "data" / "etf_holdings_import" / "archive"
 EXCEL_PATH  = ROOT / "data" / "Funds Database.xlsx"
 
+# Tools -> YouTube transcript saves here: next to funds.db, outside the repo.
+TRANSCRIPTS_DIR = Path.home() / "data" / "transcripts"
+
 # --- App -----------------------------------------------------------------
 APP_NAME = "Pusula"
 PORT = 8060

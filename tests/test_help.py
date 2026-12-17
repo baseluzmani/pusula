@@ -63,6 +63,8 @@ def test_every_indicators_card_has_an_icon():
 def test_every_tab_has_help():
     tabs = {section: _tab_labels(module)
             for section, module in SHELLS.items()}
+    from core import tools          # Tools' tabs come from its registry
+    tabs["tools"] = tools.labels()
     assert all(tabs.values())
     assert content.problems(tabs) == []
 
@@ -87,6 +89,8 @@ def test_topic_for():
     assert content.topic_for("/markets", "Transactions") == \
         "markets.transactions"
     assert content.topic_for("/data", "ETF targets") == "data.etf-targets"
+    assert content.topic_for("/tools", "YouTube transcript") == \
+        "tools.youtube-transcript"
     assert content.topic_for("/spending", "Nope") == "spending"
     assert content.topic_for("/help", "x") is None
 
