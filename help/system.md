@@ -10,7 +10,7 @@ Trades, cash, the house value and the mortgage balance are entered by hand. Spen
 
 - The app runs on the MiniPC at port 8060, as the `pusula` service.
 - All data is in one database file: `~/data/funds.db`. Backups go to the `backups` folder next to it.
-- YouTube transcripts from Tools are text files in `~/data/transcripts`, deleted after a week.
+- Text from Tools is kept for a week: YouTube transcripts in `~/data/transcripts`, PDF text in `~/data/pdf_text`.
 - The code is in `~/pusula`; job logs are in `~/pusula/logs`.
 - These help pages are plain text files in `~/pusula/help`. Edit them and the change shows next time you open help.
 

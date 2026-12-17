@@ -2,10 +2,11 @@
 YouTube transcripts for Tools -> YouTube transcript. No Dash here.
 
 Each video is saved as two files in config.TRANSCRIPTS_DIR
-(~/data/transcripts, outside the repo so nothing here is ever committed):
+(~/data/transcripts, outside the repo so nothing here is ever committed),
+through core.textstore:
 
     <video_id>.txt    the spoken text as one block, no timestamps
-    <video_id>.json   title, link, language, words, when it was fetched
+    <video_id>.json   title, link, language, words, when it was saved
 
 Transcripts are a short-lived cache: purge() deletes the ones older than
 TRANSCRIPT_KEEP_DAYS (Data -> Config, default 7). The Tools page and the
@@ -17,18 +18,15 @@ so the page still opens if that package is missing from the venv.
 
 from __future__ import annotations
 
-import json
 import re
-import time
-from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from core import config
+from core import config, textstore
+from core.textstore import Store, tokens  # noqa: F401  (tokens: re-exported)
 
 KEEP_DAYS_KEY = "TRANSCRIPT_KEEP_DAYS"
 KEEP_DAYS = 7
-TOKENS_PER_WORD = 1.33          # rough English average for Claude
 DEFAULT_LANGUAGES = ("en", "tr")
 
 _ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -84,11 +82,6 @@ def parse_links(text: str) -> tuple[list[str], list[str]]:
 
 def watch_url(vid: str) -> str:
     return f"https://www.youtube.com/watch?v={vid}"
-
-
-def tokens(words: int) -> int:
-    """Rough number of Claude tokens for this many English words."""
-    return int(round((words or 0) * TOKENS_PER_WORD))
 
 
 def languages(text: str | None) -> list[str]:
@@ -160,117 +153,58 @@ def fetch_and_save(vid: str, langs: list[str] | None = None,
 
 
 # --- the saved files ---------------------------------------------------------
+# A core.textstore.Store over TRANSCRIPTS_DIR. The path argument on each
+# function is for tests; the app always uses the configured folder.
+
+STORE = Store(lambda: config.TRANSCRIPTS_DIR, r"[A-Za-z0-9_-]{11}", ".txt")
+
 
 def folder(path: Path | None = None) -> Path:
-    return Path(path) if path else config.TRANSCRIPTS_DIR
-
-
-def _files(vid: str, path: Path | None) -> tuple[Path, Path]:
-    if not _ID.match(str(vid or "")):           # never build a path from junk
-        raise ValueError(f"not a video ID: {vid}")
-    base = folder(path)
-    return base / f"{vid}.txt", base / f"{vid}.json"
+    return STORE.folder(path)
 
 
 def save(vid: str, text: str, meta: dict | None = None,
          path: Path | None = None) -> dict:
-    txt, js = _files(vid, path)
-    txt.parent.mkdir(parents=True, exist_ok=True)
-    words = len(text.split())
-    meta = {**(meta or {}), "id": vid, "words": words,
-            "tokens": tokens(words),
-            "fetched_at": datetime.now().isoformat(timespec="seconds")}
-    meta.setdefault("url", watch_url(vid))
-    txt.write_text(text, encoding="utf-8")
-    js.write_text(json.dumps(meta, ensure_ascii=False, indent=1),
-                  encoding="utf-8")
-    return meta
+    meta = {**(meta or {})}
+    meta.setdefault("url", watch_url(vid) if STORE.valid(vid) else None)
+    return STORE.save(vid, text, meta, path)
 
 
 def exists(vid: str, path: Path | None = None) -> bool:
-    try:
-        return _files(vid, path)[0].exists()
-    except ValueError:
-        return False
+    return STORE.exists(vid, path)
 
 
 def load_text(vid: str, path: Path | None = None) -> str | None:
-    try:
-        return _files(vid, path)[0].read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        return None
+    return STORE.load_text(vid, path)
 
 
 def details(vid: str, path: Path | None = None) -> dict | None:
-    """Saved details of one transcript; rebuilt from the .txt alone if the
-    .json is missing or broken."""
-    try:
-        txt, js = _files(vid, path)
-    except ValueError:
-        return None
-    if not txt.exists():
-        return None
-    try:
-        meta = json.loads(js.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        words = len(txt.read_text(encoding="utf-8").split())
-        meta = {"words": words, "tokens": tokens(words),
-                "fetched_at": datetime.fromtimestamp(
-                    txt.stat().st_mtime).isoformat(timespec="seconds")}
-    meta.update(id=vid)
-    meta.setdefault("url", watch_url(vid))
-    meta.setdefault("title", None)
+    meta = STORE.details(vid, path)
+    if meta is not None:
+        meta.setdefault("url", watch_url(vid))
     return meta
 
 
 def saved(path: Path | None = None) -> list[dict]:
     """Every saved transcript, newest first."""
-    base = folder(path)
-    if not base.exists():
-        return []
-    rows = [details(p.stem, path) for p in base.glob("*.txt")
-            if _ID.match(p.stem)]
-    rows = [r for r in rows if r]
-    return sorted(rows, key=lambda r: r.get("fetched_at") or "",
-                  reverse=True)
+    rows = STORE.saved(path)
+    for r in rows:
+        r.setdefault("url", watch_url(r["id"]))
+    return rows
 
 
 def delete(vid: str, path: Path | None = None) -> bool:
-    try:
-        files = _files(vid, path)
-    except ValueError:
-        return False
-    gone = False
-    for f in files:
-        if f.exists():
-            f.unlink()
-            gone = True
-    return gone
+    return STORE.delete(vid, path)
 
 
 def purge(days: int | None = None, path: Path | None = None,
           now: float | None = None) -> list[str]:
     """Delete transcripts older than ``days`` (by when they were saved).
     Returns the IDs removed."""
-    base = folder(path)
-    if not base.exists():
-        return []
-    days = keep_days() if days is None else days
-    cutoff = (now or time.time()) - max(0, days) * 86400
-    removed = []
-    for p in base.glob("*.txt"):
-        if _ID.match(p.stem) and p.stat().st_mtime < cutoff:
-            delete(p.stem, path)
-            removed.append(p.stem)
-    return removed
+    return STORE.purge(keep_days() if days is None else days, path, now)
 
 
 def keep_days() -> int:
     """TRANSCRIPT_KEEP_DAYS from Data -> Config, 7 if unset or unreadable."""
-    try:
-        from core.repo import settings
-        settings.ensure(KEEP_DAYS_KEY, KEEP_DAYS, "int",
-                        "Days a YouTube transcript is kept (Tools)")
-        return int(settings.get(KEEP_DAYS_KEY, KEEP_DAYS))
-    except Exception:
-        return KEEP_DAYS
+    return textstore.keep_days(KEEP_DAYS_KEY, KEEP_DAYS,
+                               "Days a YouTube transcript is kept (Tools)")

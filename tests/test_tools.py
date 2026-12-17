@@ -19,7 +19,8 @@ VID = "dQw4w9WgXcQ"
 
 def test_registry_is_sound():
     assert tools.problems() == []
-    assert tools.labels()[0] == "YouTube transcript"
+    assert tools.labels() == ["Portfolio brief", "YouTube transcript",
+                              "PDF to text"]
     assert tools.by_label("YouTube transcript").id == "youtube_transcript"
     assert tools.by_id("nope") is None
 
@@ -104,7 +105,7 @@ def test_save_list_load_delete(tmp_path):
     a, b = "aaaaaaaaaaa", "bbbbbbbbbbb"
     m = tr.save(a, "one two three", {"title": "First"}, tmp_path)
     assert m["words"] == 3 and m["tokens"] == 4
-    time.sleep(1.1)                     # fetched_at has 1s resolution
+    time.sleep(1.1)                     # saved_at has 1s resolution
     tr.save(b, "four five", {"title": "Second"}, tmp_path)
     assert [r["id"] for r in tr.saved(tmp_path)] == [b, a]
     assert tr.load_text(a, tmp_path) == "one two three"
@@ -121,7 +122,7 @@ def test_details_survive_a_missing_json(tmp_path):
     tr.save(VID, "a b c d", None, tmp_path)
     (tmp_path / f"{VID}.json").unlink()
     d = tr.details(VID, tmp_path)
-    assert d["words"] == 4 and d["title"] is None and d["fetched_at"]
+    assert d["words"] == 4 and d["title"] is None and d["saved_at"]
 
 
 def test_bad_ids_never_touch_the_disk(tmp_path):

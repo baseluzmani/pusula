@@ -34,6 +34,8 @@ EXCEL_PATH  = ROOT / "data" / "Funds Database.xlsx"
 
 # Tools -> YouTube transcript saves here: next to funds.db, outside the repo.
 TRANSCRIPTS_DIR = Path.home() / "data" / "transcripts"
+# Tools -> PDF to text keeps its results (and waiting uploads) here.
+PDF_TEXT_DIR = Path.home() / "data" / "pdf_text"
 
 # --- App -----------------------------------------------------------------
 APP_NAME = "Pusula"

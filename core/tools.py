@@ -13,7 +13,8 @@ Adding a tool
 A tool with ``page=None`` gets the standard tab: a form built from its
 fields, a Run button and the live log. A tool that needs its own results
 view (YouTube transcript: copy, download, a saved list) names a module in
-pages/ with a ``render()``.
+pages/ with a ``render()``. A tool quick enough to run inside the page
+(Portfolio brief) has a page and no script.
 
 Field kinds and how they reach the script
 -----------------------------------------
@@ -51,12 +52,21 @@ class Tool:
     id: str                       # also the background job / log name
     label: str                    # the tab label
     summary: str                  # one line under the title
-    script: str                   # path from the repo root
+    script: str | None            # path from the repo root; None for a
+                                  # tool whose page does its own work
     fields: tuple = field(default_factory=tuple)
     page: str | None = None       # module in pages/ with its own render()
 
 
 TOOLS: list[Tool] = [
+    Tool(
+        id="portfolio_brief",
+        label="Portfolio brief",
+        summary="Your portfolio as compact text, ready to paste into "
+                "Claude.",
+        script=None,
+        page="tools_brief",
+    ),
     Tool(
         id="youtube_transcript",
         label="YouTube transcript",
@@ -68,6 +78,18 @@ TOOLS: list[Tool] = [
             Field("languages", "Languages", "text", "en, tr"),
         ),
         page="tools_youtube",
+    ),
+    Tool(
+        id="pdf_to_text",
+        label="PDF to text",
+        summary="Turn PDFs - factsheets, reports - into text for Claude, "
+                "tables kept as tables.",
+        script="scripts/pdf_to_text.py",
+        fields=(
+            Field("items", "PDFs", "lines", positional=True),
+            Field("pages", "Pages", "text", hint="e.g. 1-3, 7"),
+        ),
+        page="tools_pdf",
     ),
 ]
 
@@ -118,7 +140,9 @@ def problems() -> list[str]:
         out += [f"repeated {attr}: {v}" for v in sorted(set(seen))
                 if seen.count(v) > 1]
     for t in TOOLS:
-        if not (ROOT / t.script).exists():
+        if t.script is None and t.page is None:
+            out.append(f"{t.id}: needs a script or a page")
+        if t.script and not (ROOT / t.script).exists():
             out.append(f"{t.id}: script not found: {t.script}")
         if t.page and not (ROOT / "pages" / f"{t.page}.py").exists():
             out.append(f"{t.id}: page not found: pages/{t.page}.py")

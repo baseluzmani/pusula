@@ -18,8 +18,6 @@ much as a desktop: Share -> copy link in the YouTube app, paste, Run, Copy.
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from dash import (html, dcc, callback, Input, Output, State, ALL, ctx,
                   no_update)
 
@@ -77,16 +75,8 @@ def render():
 
 # --- drawing --------------------------------------------------------------
 
-def _when(iso: str | None) -> str:
-    try:
-        d = datetime.fromisoformat(iso)
-    except (TypeError, ValueError):
-        return "—"
-    return d.strftime("%d %b %H:%M")
-
-
 def _stats(m: dict) -> str:
-    bits = [_when(m.get("fetched_at")),
+    bits = [tui.when(m.get("saved_at")),
             f"{m.get('words') or 0:,} words",
             f"~{tr.tokens(m.get('words') or 0):,} tokens"]
     if m.get("language"):
@@ -94,27 +84,15 @@ def _stats(m: dict) -> str:
     return " · ".join(bits)
 
 
-def _row(m: dict, selected: str | None):
-    cls = "yt-item selected" if m["id"] == selected else "yt-item"
-    return html.Div([
-        html.Div(m.get("title") or m["id"], className="yt-title"),
-        html.Div(f"{m['id']} · {_stats(m)}", className="yt-meta"),
-    ], id={"type": "yt-pick", "id": m["id"]}, n_clicks=0, className=cls,
-        role="button")
-
-
-def _empty(text):
-    return html.Div(text, style={"color": theme.SLATE, "fontSize": "13px",
-                                 "padding": "6px 0"})
-
-
 @callback(Output("yt-list", "children"),
           Input("yt-refresh", "data"), Input("yt-selected", "data"))
 def _list(_refresh, selected):
     rows = tr.saved()
     if not rows:
-        return _empty("Nothing saved yet.")
-    return html.Div([_row(m, selected) for m in rows])
+        return tui.empty("Nothing saved yet.")
+    return html.Div([tui.item_row("yt-pick", m["id"], m.get("title"),
+                                  f"{m['id']} · {_stats(m)}", selected)
+                     for m in rows])
 
 
 @callback(Output("yt-view", "children"),
@@ -123,22 +101,10 @@ def _view(vid, _refresh):
     m = tr.details(vid) if vid else None
     text = tr.load_text(vid) if m else None
     if not m or text is None:
-        return _empty("Fetch a video above, or pick one from the saved list.")
-    return html.Div([
-        html.A(m.get("title") or m["id"], href=m.get("url"), target="_blank",
-               rel="noopener", className="yt-view-title"),
-        html.Div(_stats(m), className="yt-meta", style={"marginTop": "3px"}),
-        html.Div([
-            tui.button("Copy", "yt-copy", primary=True,
-                       className="copy-btn", **{"data-target": "yt-text"}),
-            tui.button("Download .txt", "yt-dl-btn"),
-            tui.button("Delete", "yt-del", danger=True),
-        ], className="tools-row yt-actions"),
-        dcc.Textarea(id="yt-text", value=text, readOnly=True,
-                     className="yt-text", style={**tui.INPUT,
-                                                 "height": "260px",
-                                                 "lineHeight": "1.5"}),
-    ])
+        return tui.empty("Fetch a video above, or pick one from the saved "
+                         "list.")
+    return tui.text_panel("yt", m.get("title") or m["id"], _stats(m), text,
+                          href=m.get("url"))
 
 
 # --- picking, downloading, deleting ---------------------------------------

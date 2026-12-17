@@ -84,3 +84,54 @@ def poll_result(job: dict | None, style: dict | None):
     else:
         msg = "Finished with errors - see the log."
     return s["text"], style, True, s["ok"], msg
+
+
+# --- saved items: the list and the text panel (YouTube, PDF to text) --------
+
+def item_row(pick_type: str, item_id: str, title: str, meta: str,
+             selected: str | None):
+    """One tappable row of a saved list. Its id is {type, id} so a page's
+    pick callback can tell which was tapped."""
+    cls = "yt-item selected" if item_id == selected else "yt-item"
+    return html.Div([html.Div(title or item_id, className="yt-title"),
+                     html.Div(meta, className="yt-meta")],
+                    id={"type": pick_type, "id": item_id}, n_clicks=0,
+                    className=cls, role="button")
+
+
+def empty(text):
+    return html.Div(text, style={"color": theme.SLATE, "fontSize": "13px",
+                                 "padding": "6px 0"})
+
+
+def text_panel(prefix: str, title, meta: str, text: str, href=None,
+               delete=True):
+    """Title, a stats line, Copy / Download / Delete, and the text in a
+    read-only box. Ids: <prefix>-copy, -dl-btn, -del, -text. Copy works in
+    the click itself (assets/tools.js), so it needs no callback."""
+    from dash import dcc
+    head = (html.A(title, href=href, target="_blank", rel="noopener",
+                   className="yt-view-title") if href
+            else html.Div(title, className="yt-view-title"))
+    buttons = [button("Copy", f"{prefix}-copy", primary=True,
+                      className="copy-btn",
+                      **{"data-target": f"{prefix}-text"}),
+               button("Download", f"{prefix}-dl-btn")]
+    if delete:
+        buttons.append(button("Delete", f"{prefix}-del", danger=True))
+    return html.Div([
+        head,
+        html.Div(meta, className="yt-meta", style={"marginTop": "3px"}),
+        html.Div(buttons, className="tools-row yt-actions"),
+        dcc.Textarea(id=f"{prefix}-text", value=text, readOnly=True,
+                     className="yt-text",
+                     style={**INPUT, "height": "260px", "lineHeight": "1.5"}),
+    ])
+
+
+def when(iso: str | None) -> str:
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(iso).strftime("%d %b %H:%M")
+    except (TypeError, ValueError):
+        return "—"
