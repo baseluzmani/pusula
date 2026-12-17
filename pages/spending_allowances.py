@@ -99,11 +99,24 @@ def _num_input(person, field, year, value):
                "padding": "4px 7px", **MONO})
 
 
+def _comment_input(person, year, value):
+    """Free text for one row. Same id shape as the number boxes (field
+    'comments'), so it is saved by the same callback into the same blob."""
+    return dcc.Input(
+        id={"type": "alw", "person": person, "field": "comments",
+            "year": year},
+        type="text", value=value or "", debounce=True,
+        style={"width": "260px", "fontSize": "12px",
+               "border": f"1px solid {theme.LINE}", "borderRadius": "3px",
+               "padding": "4px 7px"})
+
+
 # --- Builders ------------------------------------------------------------
 
 def _input_table(person, data, years, current, include_car):
     fields = [f for f in FIELDS if include_car or f != "car_sacrifice"]
-    header = [_th("Year", "left")] + [_th(HEADINGS[f]) for f in fields]
+    header = ([_th("Year", "left")] + [_th(HEADINGS[f]) for f in fields]
+              + [_th("Comments", "left")])
 
     rows = []
     for i, yr in enumerate(years):
@@ -112,6 +125,8 @@ def _input_table(person, data, years, current, include_car):
         for f in fields:
             cells.append(html.Td(_num_input(person, f, yr, d.get(f, 0)),
                                  style={"padding": "4px 6px"}))
+        cells.append(html.Td(_comment_input(person, yr, d.get("comments")),
+                             style={"padding": "4px 6px"}))
         rows.append(html.Tr(cells, style={
             "background": _row_bg(yr, current, i),
             "borderBottom": f"1px solid {theme.LINE}"}))
@@ -191,7 +206,7 @@ def _isa_table(results, years, current, isa_limit):
 
 def _jisa_table(atlas, years, current, jisa_limit):
     header = [_th("Year", "left"), _th("Limit"), _th("Done"), _th("Future"),
-              _th("Remaining")]
+              _th("Remaining"), _th("Comments", "left")]
     rows = []
     for i, yr in enumerate(years):
         d = atlas.get(yr, {})
@@ -207,6 +222,8 @@ def _jisa_table(atlas, years, current, jisa_limit):
                     style={"padding": "4px 6px"}),
             _money(rem, colour=theme.POSITIVE if rem >= 0 else theme.NEGATIVE,
                    bold=True),
+            html.Td(_comment_input("atlas", yr, d.get("comments")),
+                    style={"padding": "4px 6px"}),
         ], style={"background": _row_bg(yr, current, i),
                   "borderBottom": f"1px solid {theme.LINE}"}))
     return _table(header, rows)
@@ -296,7 +313,10 @@ def collect(values, ids, data):
     for value, ident in zip(values, ids):
         person = data.setdefault(ident["person"], {})
         year = person.setdefault(ident["year"], {})
-        year[ident["field"]] = value or 0
+        if ident["field"] == "comments":
+            year["comments"] = value or ""
+        else:
+            year[ident["field"]] = value or 0
     repo.save(data)
     return data
 

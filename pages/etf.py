@@ -845,6 +845,12 @@ def _map_actions(save_n, empty_n, selected, refresh,
 
 def _sources_view():
     return html.Div([
+        html.Div([
+            _button("Open all", "etf-s-open-all"),
+            html.Span(id="etf-s-open-msg",
+                      style={"marginLeft": "12px", "fontSize": "12px",
+                             "color": theme.SLATE}),
+        ], style={"display": "flex", "alignItems": "center", "marginBottom": "14px"}),
         html.Div(id="etf-s-feedback", style={"marginBottom": "10px"}),
         card("Holdings file sources", html.Div(id="etf-s-table"), help_key="etf.sources.sources"),
         dcc.Store(id="etf-s-refresh", data=0),
@@ -930,6 +936,35 @@ def _save_source(clicks, urls, ids, refresh):
             f"URL saved for {label}." if url else f"URL cleared for {label}.")
     except Exception as exc:                                   # noqa: BLE001
         return no_update, _feedback(str(exc)[:200], ok=False)
+
+
+# Browser side: open every download link in its own tab. Runs in the browser
+# because only the browser can open tabs. Uses the links as shown in the
+# boxes; empty boxes are skipped.
+dash.clientside_callback(
+    """
+    function(n, urls) {
+        if (!n) { return window.dash_clientside.no_update; }
+        var list = (urls || []).map(function(u) { return (u || '').trim(); })
+                               .filter(function(u) { return u; });
+        if (!list.length) { return 'No links to open.'; }
+        var blocked = 0;
+        list.forEach(function(u) {
+            var w = window.open(u, '_blank');
+            if (w) { w.opener = null; } else { blocked += 1; }
+        });
+        if (blocked) {
+            return 'Opened ' + (list.length - blocked) + ' of ' + list.length +
+                   ' - the browser blocked the rest. Allow pop-ups for this site and click again.';
+        }
+        return 'Opened ' + list.length + ' links.';
+    }
+    """,
+    Output("etf-s-open-msg", "children"),
+    Input("etf-s-open-all", "n_clicks"),
+    State({"type": "etf-s-url", "index": dash.ALL}, "value"),
+    prevent_initial_call=True,
+)
 
 
 @callback(Output("etf-body", "children"), Input("etf-tabs", "value"))

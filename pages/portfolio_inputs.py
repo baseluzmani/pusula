@@ -618,7 +618,10 @@ def _pen_table(p, data):
 
     rows = []
     for l in p["lines"]:
-        if l["fund_id"]:
+        if l["cash"]:
+            comp = html.Span(f"Cash ({p['account'] or 'no account'})",
+                             title="The account's GBP cash line")
+        elif l["fund_id"]:
             comp = html.Span(names.get(l["fund_id"], l["fund_id"]),
                              title=l["fund_id"])
         else:
@@ -646,6 +649,13 @@ def _pen_table(p, data):
                 value=["close"] if l["close"] else [],
                 style={"display": "inline-block"})
 
+        notes_cell = [" · ".join(l["warnings"])]
+        if l["cash"] and l["held"] is not None and not l["warnings"]:
+            notes_cell = [html.Span(
+                f"Cash line £{l['held']:,.2f} → "
+                f"£{l['held'] + l['value']:,.2f}",
+                style={"color": theme.SLATE})]
+
         colour = "#2E6FB5" if l["type"] == "BUY" else theme.NEGATIVE
         rows.append(html.Tr([
             html.Td(l["name"], style=_td(theme.INK, "left")),
@@ -656,7 +666,7 @@ def _pen_table(p, data):
                     style=_td(theme.TEXT)),
             html.Td(l["type"], style={**_td(colour), "fontWeight": 600}),
             html.Td(close, style=_td(theme.TEXT)),
-            html.Td(" · ".join(l["warnings"]),
+            html.Td(notes_cell,
                     style={**_td(theme.NEGATIVE, "left"),
                            "whiteSpace": "normal", "minWidth": "220px"}),
         ], style={"borderBottom": f"1px solid {theme.LINE}"}))
@@ -680,8 +690,12 @@ def _pen_table(p, data):
                      "color": theme.NEGATIVE, "marginBottom": "4px"}))
 
     blocked = bool(p["blocking"])
+    trades = sum(1 for l in p["lines"] if not l["cash"])
+    label = " + ".join(
+        ([f"{trades} transactions"] if trades else [])
+        + (["cash"] if trades < len(p["lines"]) else []))
     button = html.Button(
-        f"Import {len(p['lines'])} transactions", id="in-pen-import",
+        f"Import {label}", id="in-pen-import",
         n_clicks=0, disabled=blocked,
         style={**_btn(primary=not blocked), "marginTop": "10px",
                **({"cursor": "not-allowed", "opacity": 0.6}
@@ -753,7 +767,9 @@ def _pen_import(n, data, account, trade_date, close, refresh):
     background.start(["scripts/rebuild_history.py", "--apply"],
                      "rebuild_history")
     backup = result["backup"].rsplit("/", 1)[-1]
-    return (_msg(f"Imported {result['written']} transactions on "
+    cash = (f" and moved £{result['cash']:,.2f} on the {account} cash line"
+            if result["cash"] else "")
+    return (_msg(f"Imported {result['written']} transactions{cash} on "
                  f"{trade_date} (net £{p['net']:,.2f}). Backup "
                  f"{backup}. Snapshot history is rebuilding in the "
                  f"background."),

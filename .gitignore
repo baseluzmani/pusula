@@ -13,3 +13,4 @@ inbox/
 logs/
 *.zip
 *.patch
+*.tgz

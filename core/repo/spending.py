@@ -40,8 +40,8 @@ Spending tables. All the SQL for the Spending section lives here.
                          subcategory, note, kind (fixed / percent / rest),
                          value.
 
-Tables are created on first use. scripts/migrate_spending.py fills them from
-the old 8052 database once.
+Tables are created on first use. (The old 8052 history was brought over once,
+in Oct 2026, by scripts/migrate_spending.py - removed since; see git history.)
 """
 
 from __future__ import annotations

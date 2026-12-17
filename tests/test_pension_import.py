@@ -85,6 +85,17 @@ def fund_db(tmp_path, monkeypatch):
             display_name TEXT, asset_type TEXT, account TEXT);
         CREATE TABLE composite_components (composite_fund_id TEXT,
             component_fund_id TEXT, weight REAL);
+        CREATE TABLE cash_accounts (id INTEGER PRIMARY KEY, name TEXT,
+            currency TEXT, amount REAL);
+        CREATE TABLE portfolio_snapshots (id INTEGER PRIMARY KEY,
+            snap_date TEXT, gbpusd REAL, gbptry REAL, created_at TEXT,
+            total_gbp REAL);
+        CREATE TABLE snapshot_holdings (snapshot_id INTEGER, fund_id TEXT,
+            units REAL, value_gbp REAL);
+        CREATE TABLE snapshot_cash (snapshot_id INTEGER, name TEXT,
+            currency TEXT, amount REAL, value_gbp REAL);
+        CREATE TABLE networth_history (date TEXT PRIMARY KEY, total_gbp REAL,
+            source TEXT);
     """)
     for fid, px in COMPOSITES.items():
         conn.execute("INSERT INTO instruments VALUES (?, ?, 'Fund', 'GBP', "
@@ -208,3 +219,90 @@ def test_write_inserts_recalcs_and_backs_up(fund_db):
     conn.close()
     assert n == 4
     assert units == pytest.approx(958.54 / 3.23, rel=1e-6)
+
+
+# --- Cash -------------------------------------------------------------------
+
+# Out of UK Passive, part into Europe and part into the provider's cash fund
+CASH_NET = {"UK Equities - passive": -92481.79,
+            "European (ex UK) Equities - passive": 41794.77,
+            "Cash - active": 50687.02}
+
+
+def _rows(path, sql):
+    conn = sqlite3.connect(path)
+    try:
+        return conn.execute(sql).fetchall()
+    finally:
+        conn.close()
+
+
+def _run(path, sql):
+    conn = sqlite3.connect(path)
+    conn.executescript(sql)
+    conn.commit()
+    conn.close()
+
+
+def test_cash_needs_no_price_and_goes_to_the_cash_line(fund_db):
+    p = pen.plan(CASH_NET, "2026-11-19", "AB Pension")
+    assert p["blocking"] == [] and p["net"] == 0
+    result = pen.write(p)
+    assert result["written"] == 2 and result["cash"] == 50687.02
+    assert _rows(fund_db, "SELECT name, currency, amount FROM cash_accounts"
+                 ) == [("AB Pension", "GBP", 50687.02)]
+    assert _rows(fund_db, "SELECT COUNT(*) FROM transactions WHERE "
+                 "fund_id LIKE 'CASH%'") == [(0,)]
+
+
+def test_cash_adds_to_the_right_existing_line(fund_db):
+    _run(fund_db, """
+        INSERT INTO cash_accounts (name, currency, amount) VALUES
+            ('AB Pension', 'GBP', 100), ('AB Pension', 'USD', 7),
+            ('SIPP', 'GBP', 5);""")
+    pen.write(pen.plan(CASH_NET, "2026-11-19", "AB Pension"))
+    assert _rows(fund_db, "SELECT amount FROM cash_accounts ORDER BY id") == [
+        (50787.02,), (7.0,), (5.0,)]
+
+
+def test_close_fully_difference_never_lands_on_cash(fund_db):
+    p = pen.plan(CASH_NET, "2026-11-19", "AB Pension",
+                 ["COMPOSITE:HSBC_UK_PASSIVE"])
+    by = {l["name"]: l for l in p["lines"]}
+    assert by["Cash - active"]["value_used"] == 50687.02
+    assert by["European (ex UK) Equities - passive"]["value_used"] == \
+        pytest.approx(467.0 * 198.0 - 50687.02)
+    assert p["net"] == pytest.approx(0, abs=0.01)
+
+
+def test_switch_out_of_cash_stops_at_zero(fund_db):
+    _run(fund_db, "INSERT INTO cash_accounts (name, currency, amount) "
+                  "VALUES ('AB Pension', 'GBP', 1000);")
+    p = pen.plan({"Cash - active": -1010.0,
+                  "UK Equities - active": 1010.0}, "2026-11-19", "AB Pension")
+    cash = [l for l in p["lines"] if l["cash"]][0]
+    assert any("set to zero" in w for w in cash["warnings"])
+    pen.write(p)
+    assert _rows(fund_db, "SELECT amount FROM cash_accounts") == [(0.0,)]
+
+
+def test_cash_without_an_account_blocks(fund_db):
+    assert pen.plan(CASH_NET, "2026-11-19", None)["blocking"]
+
+
+def test_snapshots_from_the_trade_date_get_the_cash(fund_db):
+    _run(fund_db, """
+        INSERT INTO portfolio_snapshots (id, snap_date) VALUES
+            (1, '2026-11-18'), (2, '2026-11-19'), (3, '2026-11-20');
+        INSERT INTO snapshot_cash VALUES
+            (1, 'AB Pension', 'GBP', 10, 10), (2, 'AB Pension', 'GBP', 10, 10),
+            (3, 'SIPP', 'GBP', 5, 5);""")
+    pen.write(pen.plan(CASH_NET, "2026-11-19", "AB Pension"))
+    assert _rows(fund_db, "SELECT snapshot_id, name, value_gbp FROM "
+                 "snapshot_cash ORDER BY snapshot_id, name") == [
+        (1, "AB Pension", 10.0), (2, "AB Pension", 50697.02),
+        (3, "AB Pension", 50687.02), (3, "SIPP", 5.0)]
+
+
+def test_cash_is_offered_in_the_map_dropdown(fund_db):
+    assert pen.composite_options()[0]["value"] == pen.CASH_ID

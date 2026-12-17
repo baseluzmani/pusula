@@ -116,7 +116,7 @@ The official limits for each tax year.
 
 ### Inputs {#inputs}
 
-Income and contributions per person and tax year. Pension contributions are entered as paid; tax relief is added on.
+Income and contributions per person and tax year. Pension contributions are entered as paid; tax relief is added on. Each row has a Comments box for free-text notes, saved the same way as the figures.
 
 ### Pension allowance and carry forward {#pension}
 

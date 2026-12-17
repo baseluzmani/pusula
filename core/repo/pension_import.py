@@ -22,6 +22,12 @@ are worth slightly more or less at the proxy price, so a few units are left
 behind. "Close fully" sells every unit held and spreads the small £
 difference across the buy legs in proportion to their size, so the switch
 still nets to the same total.
+
+Cash is the exception to "£ into units". A provider cash fund has no composite
+and no price: its £ goes straight onto the account's GBP cash line
+(cash_accounts), where the rest of Pusula already expects cash to be. No
+transaction is written for it, and it takes no share of a Close fully
+difference, because the £ in the file is the real balance.
 """
 
 from __future__ import annotations
@@ -44,6 +50,10 @@ STALE_DAYS = 7
 
 DEFAULT_ACCOUNT = "AB Pension"
 
+# Stored in pension_fund_map like a fund_id, but means "the account's GBP cash
+# line" rather than an instrument.
+CASH_ID = "CASH:GBP"
+
 DEFAULT_MAP = {
     "Asia Pacific (ex Japan) Equities - passive": "COMPOSITE:HSBC_ASIA_PAC",
     "Emerging Markets Equities - active": "COMPOSITE:HSBC_EM",
@@ -51,6 +61,7 @@ DEFAULT_MAP = {
     "UK Equities - passive": "COMPOSITE:HSBC_UK_PASSIVE",
     "UK Equities - active": "COMPOSITE:HSBC_UK_ACTIVE",
     "European (ex UK) Equities - passive": "COMPOSITE:HSBC_EUROPE",
+    "Cash - active": CASH_ID,
 }
 
 SCHEMA = """
@@ -92,7 +103,7 @@ def save_mapping(provider_name: str, fund_id: str) -> None:
 
 
 def composite_options() -> list:
-    """Dropdown options: every composite that can be priced."""
+    """Dropdown options: cash, then every composite that can be priced."""
     df = db.query("""
         SELECT c.fund_id, COALESCE(c.display_name, c.fund_id) AS name
         FROM composites c
@@ -100,7 +111,68 @@ def composite_options() -> list:
                       WHERE cc.composite_fund_id = c.fund_id)
         ORDER BY name
     """)
-    return [{"label": r.name, "value": r.fund_id} for r in df.itertuples()]
+    return [{"label": "Cash (account cash line)", "value": CASH_ID}] + \
+        [{"label": r.name, "value": r.fund_id} for r in df.itertuples()]
+
+
+# --- Cash line --------------------------------------------------------------
+
+def cash_held(account: str | None) -> float:
+    """GBP cash currently recorded against an account."""
+    df = db.query("""
+        SELECT COALESCE(SUM(amount), 0) AS amount FROM cash_accounts
+        WHERE name = ? AND currency = 'GBP'
+    """, (account or "",))
+    return float(df["amount"].iloc[0])
+
+
+def _move_cash(conn, account: str, delta: float, trade_date: str) -> None:
+    """Add £ to an account's GBP cash line (negative takes it out).
+
+    Snapshots already taken on or after the trade date are moved too.
+    rebuild_history.py recomputes holdings from the ledger but keeps the
+    stored cash, so without this an import made after that day's snapshot
+    would show the money leaving the funds and arriving nowhere.
+
+    Never taken below zero, the same rule recalc_holding uses for units.
+    """
+    row = conn.execute("""
+        SELECT MIN(id), COALESCE(SUM(amount), 0) FROM cash_accounts
+        WHERE name = ? AND currency = 'GBP'
+    """, (account,)).fetchone()
+    change = max(delta, -float(row[1]))
+    if not change:
+        pass
+    elif row[0] is None:
+        conn.execute("INSERT INTO cash_accounts (name, currency, amount) "
+                     "VALUES (?, 'GBP', ?)", (account, round(change, 2)))
+    else:
+        conn.execute("UPDATE cash_accounts SET amount = ROUND(amount + ?, 2) "
+                     "WHERE id = ?", (change, row[0]))
+
+    snaps = conn.execute("SELECT id FROM portfolio_snapshots "
+                         "WHERE snap_date >= ?", (trade_date,)).fetchall()
+    for (snap_id,) in snaps:
+        row = conn.execute("""
+            SELECT MIN(rowid), COALESCE(SUM(amount), 0) FROM snapshot_cash
+            WHERE snapshot_id = ? AND name = ? AND currency = 'GBP'
+        """, (snap_id, account)).fetchone()
+        change = round(max(delta, -float(row[1])), 2)
+        if not change:
+            continue
+        if row[0] is None:
+            conn.execute("""
+                INSERT INTO snapshot_cash
+                    (snapshot_id, name, currency, amount, value_gbp)
+                VALUES (?, ?, 'GBP', ?, ?)
+            """, (snap_id, account, change, change))
+        else:
+            conn.execute("""
+                UPDATE snapshot_cash
+                SET amount = ROUND(amount + ?, 2),
+                    value_gbp = ROUND(value_gbp + ?, 2)
+                WHERE rowid = ?
+            """, (change, change, row[0]))
 
 
 # --- Parse --------------------------------------------------------------------
@@ -192,7 +264,8 @@ def plan(net: dict, trade_date: str, account: str | None,
     Returns {"lines": [...], "net": £, "blocking": [...], "trade_date": ...}.
     Each line: name, fund_id, value (CSV £), value_used (after close-fully),
     price, price_date, quantity, type, held, close, warnings.
-    A line with no mapping or no price blocks the import.
+    A line with no mapping or no price blocks the import. A cash line has
+    cash=True, no price and no units; "held" is the £ on the account now.
     """
     mapping = fund_map()
     close_fully = set(close_fully or ())
@@ -205,11 +278,24 @@ def plan(net: dict, trade_date: str, account: str | None,
         line = {"name": name, "fund_id": fund_id, "value": value,
                 "value_used": value, "price": None, "price_date": None,
                 "quantity": None, "type": "BUY" if value > 0 else "SELL",
-                "held": None, "close": False, "warnings": []}
+                "held": None, "close": False, "cash": False,
+                "warnings": []}
         lines.append(line)
 
         if not fund_id:
             blocking.append(f"'{name}' is not mapped to a composite")
+            continue
+
+        if fund_id == CASH_ID:
+            line["cash"] = True
+            if not account:
+                blocking.append(f"Pick an account for '{name}'")
+                continue
+            line["held"] = cash_held(account)
+            if line["held"] + value < -0.005:
+                line["warnings"].append(
+                    f"Takes out £{-value:,.2f} but only £{line['held']:,.2f} "
+                    f"is recorded - the cash line will be set to zero")
             continue
 
         pdate, price, prev = _price(fund_id, trade_date)
@@ -299,7 +385,8 @@ def write(p: dict) -> dict:
     if p["blocking"]:
         raise ValueError("; ".join(p["blocking"]))
     lines = [l for l in p["lines"] if l["quantity"]]
-    if not lines:
+    cash = round(sum(l["value"] for l in p["lines"] if l["cash"]), 2)
+    if not lines and not cash:
         raise ValueError("Nothing to import")
 
     path = backup()
@@ -311,8 +398,11 @@ def write(p: dict) -> dict:
             VALUES (?, ?, ?, ?, ?, ?, 'GBP', 1.0, 0)
         """, [(l["fund_id"], p["account"] or "", p["trade_date"], l["type"],
                float(l["quantity"]), float(l["price"])) for l in lines])
+        if cash:
+            _move_cash(conn, p["account"], cash, p["trade_date"])
 
     units = {}
     for fund_id in dict.fromkeys(l["fund_id"] for l in lines):
         units[fund_id] = entry.recalc_holding(fund_id)
-    return {"backup": path, "written": len(lines), "units": units}
+    return {"backup": path, "written": len(lines), "units": units,
+            "cash": cash}

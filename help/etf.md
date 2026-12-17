@@ -112,7 +112,7 @@ Change the record you picked, for example to add its Yahoo symbol.
 
 ## Sources
 
-Where each fund's holdings file comes from.
+Where each fund's holdings file comes from. **Open all** opens every saved download link in its own browser tab (allow pop-ups for Pusula the first time).
 
 ### Holdings file sources {#sources}
 

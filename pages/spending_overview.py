@@ -33,8 +33,7 @@ def render():
     years = repo.years()
     if not years:
         return placeholder("No spending data yet - import a bank file on the "
-                           "Import tab, or run scripts/migrate_spending.py "
-                           "once to bring over the 8052 history.")
+                           "Import tab.")
     cats = list(repo.categories())
     c = repo.counts()
     last = (f"last posted {pd.Timestamp(c['last_date']):%d %b %Y}"

@@ -214,8 +214,8 @@ def main(args):
             lo = [r[0] for r in results if len(r[2]) == min(counts)]
             print(f"\nPosition count ranges {min(counts)} to {max(counts)}. "
                   f"The thinnest dates ({', '.join(lo[:3])}) are missing "
-                  f"holdings the ledger does not know about yet - run "
-                  f"backfill_openings.py before trusting them.")
+                  f"holdings the ledger does not know about yet - add "
+                  f"their opening transactions before trusting them.")
 
         if not args.apply:
             print("\nDry run. Re-run with --apply to write.")

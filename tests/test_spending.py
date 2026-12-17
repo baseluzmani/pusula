@@ -252,55 +252,6 @@ CREATE TABLE subcategories (id INTEGER PRIMARY KEY AUTOINCREMENT,
 """
 
 
-def test_migration_signs_amounts_and_merges_burcu_card(tmp_path):
-    src = tmp_path / "spending.db"
-    c = sqlite3.connect(src)
-    c.executescript(OLD_SCHEMA)
-    c.executemany(
-        "INSERT INTO transactions (date, source, description, amount, "
-        "category, subcategory, status, import_batch, created_at, is_credit) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, '2026-01-01', ?)",
-        [("2025-12-30", "Burcu Card", "O2 DD", 20.0, "Household",
-          "Utilities", "confirmed", "legacy_import", 0),
-         ("2026-01-02", "Burcu Debit", "REFUND", 5.0, "Income", "Refund",
-          "confirmed", "Burcu Debit_burcu_debit_1.csv", 1),
-         ("2026-01-03", "Credit Card", "AMAZON", 9.99, None, None,
-          "pending", "Credit Card_credit_1.csv", 0)])
-    c.execute("INSERT INTO mapping_rules (keyword, category, subcategory, "
-              "priority) VALUES ('O2 DD', 'Household', 'Utilities', 3)")
-    c.execute("INSERT INTO categories (name, sort_order) "
-              "VALUES ('Household', 0)")
-    c.commit()
-    c.close()
-
-    home = tmp_path / "home"
-    (home / "data").mkdir(parents=True)
-    sqlite3.connect(home / "data" / "funds.db").close()
-    run = lambda *a: subprocess.run(                          # noqa: E731
-        [sys.executable, str(ROOT / "scripts" / "migrate_spending.py"),
-         "--source", str(src), *a], capture_output=True, text=True,
-        env={"HOME": str(home), "PATH": ""})
-
-    dry = run()
-    assert dry.returncode == 0, dry.stdout + dry.stderr
-    assert "Nothing written" in dry.stdout
-    assert run("--apply").returncode == 0
-
-    t = sqlite3.connect(home / "data" / "funds.db")
-    got = t.execute("SELECT card, description, amount, status FROM "
-                    "spend_transactions ORDER BY date").fetchall()
-    assert got == [("Burcu Debit", "O2 DD", -20.0, "confirmed"),
-                   ("Burcu Debit", "REFUND", 5.0, "confirmed"),
-                   ("Credit Card", "AMAZON", -9.99, "pending")]
-    assert [r[0] for r in t.execute(
-        "SELECT name FROM spend_cards ORDER BY sort_order")] == \
-        ["Credit Card", "Burcu Debit"]
-    assert t.execute("SELECT filename FROM spend_imports ORDER BY id"
-                     ).fetchall()[1:] == [("burcu_debit_1.csv",),
-                                          ("credit_1.csv",)]
-    assert run("--apply").returncode == 1          # refuses a second copy
-
-
 # --- pass 2: coverage and rule preview --------------------------------------------
 
 def test_gaps_finds_quiet_stretches():
@@ -467,61 +418,6 @@ def test_ensure_tables_adds_the_currency_columns_to_an_older_database(
     cols = {x[1] for x in sqlite3.connect(path).execute(
         "PRAGMA table_info(spend_transactions)")}
     assert {"currency", "amount_orig"} <= cols
-
-
-def test_reset_turkey_card_script(tmp_path):
-    home = tmp_path / "home"
-    (home / "data").mkdir(parents=True)
-    db_path = home / "data" / "funds.db"
-    sys.path.insert(0, str(ROOT))
-    from core.repo import spending as r
-    c = sqlite3.connect(db_path)
-    c.executescript(r.SCHEMA)
-    c.executescript("""
-        INSERT INTO spend_cards (name, sort_order, active) VALUES
-            ('Debit Card', 0, 1), ('Turkey Card', 4, 0);
-        INSERT INTO spend_subcategories VALUES ('Food & Drink', 'Restaurant'),
-            ('Finance', 'Transfer');
-        INSERT INTO spend_rules (keyword, category, subcategory, priority)
-            VALUES ('UBER', 'Transport', 'Taxi', 43);
-        INSERT INTO spend_transactions (date, card, description, amount)
-            VALUES ('2025-11-21', 'Turkey Card', 'OLD LINE', -219.6),
-                   ('2026-01-02', 'Debit Card', 'TESCO', -5.0);
-        INSERT INTO spend_imports (card, filename) VALUES ('Turkey Card', 'x');
-    """)
-    c.commit()
-    c.close()
-    run = lambda *a: subprocess.run(                          # noqa: E731
-        [sys.executable, str(ROOT / "scripts" / "reset_turkey_card.py"), *a],
-        capture_output=True, text=True, env={"HOME": str(home), "PATH": ""})
-
-    dry = run()
-    assert dry.returncode == 0, dry.stdout + dry.stderr
-    assert "nothing written" in dry.stdout
-    t = sqlite3.connect(db_path)
-    assert t.execute("SELECT COUNT(*) FROM spend_transactions").fetchone()[0] == 2
-    assert t.execute("SELECT currency, active FROM spend_cards WHERE name = "
-                     "'Turkey Card'").fetchone() == ("GBP", 0)
-    assert t.execute("SELECT COUNT(*) FROM spend_rules").fetchone()[0] == 1
-    t.close()
-
-    done = run("--apply")
-    assert done.returncode == 0, done.stdout + done.stderr
-    t = sqlite3.connect(db_path)
-    assert t.execute("SELECT card FROM spend_transactions").fetchall() == \
-        [("Debit Card",)]
-    assert t.execute("SELECT COUNT(*) FROM spend_imports").fetchone()[0] == 0
-    assert t.execute("SELECT currency, active FROM spend_cards WHERE name = "
-                     "'Turkey Card'").fetchone() == ("TRY", 1)
-    rules = t.execute("SELECT keyword, priority FROM spend_rules "
-                      "ORDER BY priority, id").fetchall()
-    assert rules == [("UBERTRENDYOLGO", 42), ("UBER EATS/", 42),
-                     ("UBER", 43), ("HESAPTAN ÖDEME", 44)]
-    assert len(list((home / "data" / "backups").iterdir())) == 1
-    t.close()
-    assert run("--apply").returncode == 0            # again: nothing to do
-    t = sqlite3.connect(db_path)
-    assert t.execute("SELECT COUNT(*) FROM spend_rules").fetchone()[0] == 4
 
 
 # --- pass 4: amount rules ------------------------------------------------------------
