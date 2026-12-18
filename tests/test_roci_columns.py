@@ -16,3 +16,8 @@ def test_no_qty_and_current_after_peak():
     ids = [c["id"] for c in m.TABLE_COLUMNS]
     assert "qty" not in ids
     assert ids.index("current_capital") == ids.index("peak_capital") + 1
+
+
+def test_header_tips_cover_real_columns():
+    ids = {c["id"] for c in m.TABLE_COLUMNS}
+    assert set(m.HEADER_TIPS) <= ids

@@ -323,17 +323,17 @@ TABLE_COLUMNS = [
     dict(id="peak_capital", name=["Capital employed", "Peak £"], type="numeric",
          format=_INT),
     # Book cost today; 0 for a closed position.
-    dict(id="current_capital", name=["Capital employed", "Current £"],
+    dict(id="current_capital", name=["Capital employed", "Cur £"],
          type="numeric", format=_INT),
-    dict(id="realised", name=["P&L £", "Realised"], type="numeric", format=_INT),
-    dict(id="unrealised", name=["P&L £", "Unrealised"], type="numeric",
+    dict(id="realised", name=["P&L £", "Real"], type="numeric", format=_INT),
+    dict(id="unrealised", name=["P&L £", "Unreal"], type="numeric",
          format=_INT),
-    dict(id="fx_pnl", name=["P&L £", "of which FX"], type="numeric",
+    dict(id="fx_pnl", name=["P&L £", "of/w FX"], type="numeric",
          format=_INT),
     dict(id="total_pnl", name=["P&L £", "Total"], type="numeric", format=_INT),
     # Not "Total": it would sit next to P&L's "Total" and the two merge.
     dict(id="roce_total", name=["ROCE", "To date"], type="numeric", format=_PCT),
-    dict(id="roce_annualised", name=["ROCE", "Annualised"], type="numeric",
+    dict(id="roce_annualised", name=["ROCE", "Annu"], type="numeric",
          format=_PCT),
     # core.risk: daily GBP returns over the days the position was held.
     dict(id="vol", name=["Risk while held", "Vol"], type="numeric", format=_PCT),
@@ -343,12 +343,26 @@ TABLE_COLUMNS = [
          format=_RATIO),
     # How long ago, as "3d"; the date itself is in the hover text.
     dict(id="last_buy", name=["Last buy", "Ago"], type="numeric", format=_AGO),
-    dict(id="ret_buy", name=["Last buy", "Return"], type="numeric",
+    dict(id="ret_buy", name=["Last buy", "Ret"], type="numeric",
          format=_PCT),
     dict(id="last_sell", name=["Last sell", "Ago"], type="numeric", format=_AGO),
-    dict(id="ret_sell", name=["Last sell", "Return"], type="numeric",
+    dict(id="ret_sell", name=["Last sell", "Ret"], type="numeric",
          format=_PCT),
 ]
+
+
+# Full names for the shortened column headers, shown on hover (second
+# header row only; the group row needs none).
+HEADER_TIPS = {
+    "current_capital": "Current capital employed (book cost today)",
+    "realised": "Realised P&L",
+    "unrealised": "Unrealised P&L",
+    "fx_pnl": "Of which FX",
+    "roce_annualised": "Annualised ROCE",
+    "ret_buy": "Return since last buy",
+    "ret_sell": "Return since last sell",
+}
+TOOLTIP_HEADER = {k: [None, v] for k, v in HEADER_TIPS.items()}
 
 
 # Words that make a name long without telling holdings apart. Display only:
@@ -565,6 +579,7 @@ def _render_inner() -> html.Div:
                 page_action="none",
                 merge_duplicate_headers=True,
                 tooltip_data=tooltips(data["rows"]),
+                tooltip_header=TOOLTIP_HEADER,
                 tooltip_delay=300,
                 tooltip_duration=None,
                 **TABLE_STYLE,
