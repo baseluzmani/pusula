@@ -219,6 +219,13 @@ def _money_text(col: str) -> list[dict]:
     ]
 
 
+# First column of each header group (Capital employed, P&L £, ROCE, Risk
+# while held, Last buy, Last sell). Keep in step with TABLE_COLUMNS.
+GROUP_STARTS = ["days_deployed", "realised", "roce_total", "vol",
+                "last_buy", "last_sell"]
+GROUP_LINE = "inset 1px 0 0 #6b7280"
+
+
 TABLE_STYLE = dict(
     style_as_list_view=False,
     style_table={"overflowX": "auto"},
@@ -238,10 +245,15 @@ TABLE_STYLE = dict(
         "border": "none",
         "padding": "6px 6px",
     },
-    # Two header rows: the group names on top, centred and quieter.
+    # Two header rows: the group names on top, centred and quieter. A line
+    # on the left of each group's first column marks where the groups split,
+    # down both header rows.
     style_header_conditional=[
         {"if": {"header_index": 0}, "textAlign": "center", "color": "#9ca3af",
          "fontWeight": 500, "fontSize": "11px", "paddingBottom": "0px"},
+        # A shadow, not borderLeft: the table's own border handling puts a
+        # left border on the wrong cell when header cells are merged.
+        {"if": {"column_id": GROUP_STARTS}, "boxShadow": GROUP_LINE},
     ],
     style_cell_conditional=[
         {"if": {"column_id": "name"}, "textAlign": "left", "minWidth": "200px",
@@ -303,7 +315,6 @@ _AGO = Format(precision=0, scheme=Scheme.fixed, group=Group.yes,
 # top names merge into one cell (merge_duplicate_headers on the table).
 TABLE_COLUMNS = [
     dict(id="name", name=["", "Instrument"], type="text"),
-    dict(id="qty", name=["", "Qty"], type="numeric", format=_INT),
     dict(id="net_cost", name=["", "Net cost"], type="text"),
     dict(id="days_deployed", name=["Capital employed", "Days"], type="numeric",
          format=_INT),
@@ -311,6 +322,9 @@ TABLE_COLUMNS = [
          format=_INT),
     dict(id="peak_capital", name=["Capital employed", "Peak £"], type="numeric",
          format=_INT),
+    # Book cost today; 0 for a closed position.
+    dict(id="current_capital", name=["Capital employed", "Current £"],
+         type="numeric", format=_INT),
     dict(id="realised", name=["P&L £", "Realised"], type="numeric", format=_INT),
     dict(id="unrealised", name=["P&L £", "Unrealised"], type="numeric",
          format=_INT),
@@ -456,13 +470,13 @@ def positions_to_rows(members: list[Position], asof: pd.Timestamp,
             "name": short_name(p.name) + STATUS_TAG.get(p.status, ""),
             "_full_name": p.name,
             "status": p.status,
-            "qty": p.qty,
             "net_cost": fin.fmt_native_cost(
                 p.net_cost_native, p.qty, p.currency,
                 instruments.get(p.instrument, {}).get("price_unit")),
             "days_deployed": p.days_deployed,
             "avg_capital": p.avg_capital,
             "peak_capital": p.peak_capital,
+            "current_capital": p.book_cost,
             "realised": p.realised,
             "unrealised": p.unrealised,
             "fx_pnl": p.fx_pnl,
@@ -826,6 +840,7 @@ def table_frame(term, n_clicks) -> pd.DataFrame:
             "Days deployed": p.days_deployed,
             "Avg capital GBP": p.avg_capital,
             "Peak capital GBP": p.peak_capital,
+            "Current capital GBP": p.book_cost,
             "Realised GBP": p.realised,
             "Unrealised GBP": p.unrealised,
             "FX P&L GBP": p.fx_pnl,

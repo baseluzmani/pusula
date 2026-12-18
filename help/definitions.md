@@ -16,7 +16,7 @@ What each unit you still hold has really cost you: everything paid in, less mone
 
 ## Capital employed {#capital-employed}
 
-The money you had in a holding, at what you paid for it, day by day. Days is how many days you held any; Avg £ is the typical amount over those days; Peak £ is the most at any one time.
+The money you had in a holding, at what you paid for it, day by day. Days is how many days you held any; Avg £ is the typical amount over those days; Peak £ is the most at any one time. Current £ is the amount in it today (0 once sold out).
 
 ## Return on capital (ROCE) {#roce}
 
