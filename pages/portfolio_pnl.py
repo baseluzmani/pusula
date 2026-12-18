@@ -1,8 +1,9 @@
 """
 Portfolio - P&L tab.
 
-Shows realised/unrealised P&L per holding using the verified core.finance
-engine (weighted-average cost, commission-aware, composite-priced). Two
+Shows P&L per holding - value today plus everything taken out, less
+everything paid in - from the verified core.finance engine (commission-aware,
+composite-priced), with Period return and XIRR from core.roce. Two
 display modes (full / compact), open vs closed positions, and per-period
 return columns (1D/1W/1M/3M/YTD) heat-shaded against the spread across
 holdings. A totals row sums value, P&L and the 1-day GBP move.
@@ -34,7 +35,8 @@ def render():
                 help_title("Profit & Loss", "portfolio.pnl.table",
                            {"fontSize": "17px", "fontWeight": 700,
                             "color": theme.INK}),
-                html.Div("Realised and unrealised P&L per holding, in GBP.",
+                html.Div("P&L per holding in GBP: value today plus money "
+                         "taken out, less money put in.",
                          style={"fontSize": "12px", "color": theme.SLATE,
                                 "marginTop": "2px"}),
             ]),
@@ -219,7 +221,7 @@ def _header(compact):
         cols = ["Fund", "Price", "1D", "1D %", "1W %", "1M %", "3M %", "YTD %"]
     else:
         cols = ["Fund", "Category", "Price", "Net cost", "Qty", "Value",
-                "P&L", "ROCE", "Ann.", "1D", "1D %", "1W %", "1M %", "3M %", "YTD %"]
+                "P&L", "Period", "XIRR", "1D", "1D %", "1W %", "1M %", "3M %", "YTD %"]
     return html.Thead(html.Tr([th(c, i) for i, c in enumerate(cols)]))
 
 
@@ -264,26 +266,32 @@ def _ret_td(v, rng):
                                          else "transparent"),
                           "color": theme.INK})
 
-def _roce_td(pos, attr):
-    """One ROCE cell. Em dash when the engine has nothing meaningful to say.
+def _return_td(pos, attr):
+    """One Period / XIRR cell from core.roce. Em dash when there is no
+    solvable return (no mark, or a same-day round trip).
 
-    Annualised is greyed and italicised below the minimum holding period
-    rather than blanked, with the day count on hover, so a short-dated rate
-    is visibly unreliable instead of looking like a missing value.
+    XIRR is greyed and italicised below the minimum holding period rather
+    than blanked, with the span on hover, so a short-dated yearly rate is
+    visibly unreliable instead of looking like a missing value.
     """
-    if pos is None or pos.error or not pos.capital_days:
+    v = None if pos is None or pos.error else getattr(pos, attr)
+    if v is None:
         return html.Td("\u2014", style=_num_td(theme.NEUTRAL))
 
-    v = getattr(pos, attr)
-    short = (attr == "roce_annualised"
-             and pos.days_deployed < MIN_DAYS_TO_ANNUALISE)
+    short = attr == "xirr" and pos.days_deployed < MIN_DAYS_TO_ANNUALISE
     colour = theme.NEUTRAL if short else (
         theme.POSITIVE if v >= 0 else theme.NEGATIVE)
     style = _num_td(colour, weight=600)
     if short:
         style = {**style, "fontStyle": "italic"}
-    return html.Td(f"{v * 100:+.1f}%", style=style,
-                   title=f"{pos.days_deployed:,} days deployed")
+    span = ""
+    if pos.start_date is not None and pos.end_date is not None:
+        years = (pos.end_date - pos.start_date).days / 365
+        span = f"{pos.start_date:%d %b %Y} to {pos.end_date:%d %b %Y}, {years:.1f} years"
+    tip = ("Period return: the XIRR compounded over the holding period. "
+           if attr == "period_return" else
+           "XIRR: annual money-weighted return from the dated cash flows. ")
+    return html.Td(f"{v * 100:+.1f}%", style=style, title=tip + span)
 
 def _row(r, instruments, price_map, ret_map, rates, ranges, compact, closed, roce_by_id):
     fid = r["fund_id"]
@@ -335,8 +343,8 @@ def _row(r, instruments, price_map, ret_map, rates, ranges, compact, closed, roc
             html.Td(val_disp, style=_num_td(theme.INK, weight=600)),
             html.Td(f"{pnl:+,.0f}" if pnl is not None else "N/A",
                     style=_num_td(colour, weight=700)),
-            _roce_td(roce_by_id.get(fid), "roce_total"),
-            _roce_td(roce_by_id.get(fid), "roce_annualised"),
+            _return_td(roce_by_id.get(fid), "period_return"),
+            _return_td(roce_by_id.get(fid), "xirr"),
             d1_c,
         ] + ret_cells
 
@@ -372,10 +380,6 @@ def _totals(all_df, ret_map, compact):
     open_df = all_df[all_df["qty"] > 0]
     total_value = open_df["current_value"].dropna().sum()
     total_pnl = all_df["pnl"].dropna().sum()
-    total_cost = all_df["cost_basis"].sum()
-    realised_abs = all_df["realised"].abs().sum()
-    total_pct = (total_pnl / (total_cost + realised_abs) * 100
-                 if (total_cost + realised_abs) else 0)
     total_1d = 0.0
     for r in open_df.to_dict("records"):
         v = r["current_value"]; d = ret_map.get(r["fund_id"], {}).get("1D")
@@ -398,8 +402,8 @@ def _totals(all_df, ret_map, compact):
         html.Td("TOTAL", colSpan=5, style={**tb, "textAlign": "left"}),
         html.Td(f"{total_value:,.0f}", style=tb),
         html.Td(f"{total_pnl:+,.0f}", style={**tb, "color": pc}),
-        # A portfolio ROCE is not the sum or the average of the column above -
-        # it needs capital-days pooled across every position and divided once.
+        # A portfolio return is not the sum or the average of the columns
+        # above - it needs every position's cash flows pooled and solved once.
         # Left blank rather than showing a number that does not mean anything.
         html.Td("\u2014", style={**tb, "color": theme.NEUTRAL}),
         html.Td("\u2014", style={**tb, "color": theme.NEUTRAL}),
@@ -420,9 +424,9 @@ def _msg(text):
 PERIODS = ("1D", "1W", "1M", "3M", "YTD")
 
 
-def _roce(pos, attr):
-    """As the table: blank when the engine has nothing meaningful to say."""
-    if pos is None or pos.error or not pos.capital_days:
+def _rate(pos, attr):
+    """As the table: blank when there is no solvable return."""
+    if pos is None or pos.error:
         return None
     return getattr(pos, attr)
 
@@ -433,6 +437,18 @@ def _net_cost(pos, inst):
         return None
     return fin.native_cost_value(pos.net_cost_native, pos.qty, pos.currency,
                                  inst.get("price_unit"))
+
+
+def _net_cash_in(value, pnl, closed):
+    """Everything paid in less everything taken out, from value and P&L
+    (P&L = value - net cash in). None when the value is unknown."""
+    if pnl is None or pd.isna(pnl):
+        return None
+    if closed:
+        return -pnl
+    if value is None or pd.isna(value):
+        return None
+    return value - pnl
 
 
 def pnl_frame(show_closed) -> pd.DataFrame:
@@ -463,13 +479,11 @@ def pnl_frame(show_closed) -> pd.DataFrame:
             "Net cost": _net_cost(pos, inst),
             "Qty": r["qty"],
             "Value GBP": value,
-            "Cost basis GBP": r["cost_basis"],
-            "Realised GBP": r["realised"],
-            "Dividends GBP": r["dividends"],
-            "Unrealised GBP": r["unrealised"],
+            # Paid in less taken out: what is left of your own money in it.
+            "Net cash in GBP": _net_cash_in(value, r["pnl"], closed),
             "P&L GBP": r["pnl"],
-            "ROCE": _roce(pos, "roce_total"),
-            "ROCE annualised": _roce(pos, "roce_annualised"),
+            "Period return": _rate(pos, "period_return"),
+            "XIRR": _rate(pos, "xirr"),
             "1D GBP": (value * r1d / 100) if (value and r1d is not None)
                       else None,
         }

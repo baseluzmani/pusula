@@ -154,7 +154,7 @@ def test_same_date_sells_are_not_collapsed():
 
 
 # --------------------------------------------------------------------------
-# BUG 3 — P&L with no capital employed is named, not a silent identity break
+# BUG 3 — a same-day round trip has no XIRR, and validate names it
 # --------------------------------------------------------------------------
 
 def test_same_day_round_trip_is_reported_by_validate():
@@ -171,13 +171,14 @@ def test_same_day_round_trip_is_reported_by_validate():
     })
     a = r.compute_position(same, 0.0, ASOF, "SameDay")
     b = r.compute_position(held, 0.0, ASOF, "Held")
-    assert a.capital_days == 0.0 and a.total_pnl == pytest.approx(150.0)
+    assert a.days_deployed == 0 and a.total_pnl == pytest.approx(150.0)
+    assert a.xirr is None, "no time passes, so there is no yearly rate"
 
     basket = r.aggregate([a, b])
     trades = pd.concat([same.assign(instrument="SameDay"),
                         held.assign(instrument="Held")])
     named = {label: (ok, detail) for label, ok, detail in r.validate([a, b], basket, trades)}
-    ok, detail = named["No P&L without capital employed"]
+    ok, detail = named["XIRR found for every position"]
     assert ok is False and "SameDay" in detail
 
 

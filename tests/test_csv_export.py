@@ -274,7 +274,7 @@ def test_pnl_frame(book):
     assert set(shut["Status"]) == {"open"}
     assert "YF:BAE.L" in set(both["fund_id"]) - set(shut["fund_id"])
     assert "TOTAL" not in set(both["Fund"])
-    for col in ("Net cost", "ROCE", "1D GBP", "YTD %", "Dividends GBP"):
+    for col in ("Net cost", "XIRR", "1D GBP", "YTD %", "Net cash in GBP"):
         assert col in shut.columns
     df, *_ = m._data()
     open_df = df[df["qty"] > 0]

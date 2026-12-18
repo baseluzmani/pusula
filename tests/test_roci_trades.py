@@ -286,7 +286,7 @@ def test_status_column_is_gone_but_status_still_drives_the_rows():
     from pages.pnl_analysis import TABLE_COLUMNS, TABLE_STYLE
     ids = [c["id"] for c in TABLE_COLUMNS]
     assert "status" not in ids
-    assert ids[ids.index("roce_annualised") + 1:][:3] == ["vol", "max_dd", "sharpe"]
+    assert ids[ids.index("xirr") + 1:][:3] == ["vol", "max_dd", "sharpe"]
     closed_name = [x for x in TABLE_STYLE["style_data_conditional"]
                    if x["if"].get("filter_query") == "{status} = closed"
                    and x["if"].get("column_id") == "name"]

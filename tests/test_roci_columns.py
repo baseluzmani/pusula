@@ -12,10 +12,13 @@ def test_group_starts_match_columns():
     assert starts == m.GROUP_STARTS
 
 
-def test_no_qty_and_current_after_peak():
+def test_column_order():
     ids = [c["id"] for c in m.TABLE_COLUMNS]
     assert "qty" not in ids
-    assert ids.index("current_capital") == ids.index("peak_capital") + 1
+    assert ids[2:6] == ["days_deployed", "avg_value", "peak_value", "value"]
+    assert ids[6:10] == ["fx_pnl", "total_pnl", "period_return", "xirr"]
+    for gone in ("realised", "unrealised", "roce_total", "roce_annualised"):
+        assert gone not in ids
 
 
 def test_header_tips_cover_real_columns():

@@ -8,23 +8,21 @@ What a holding is worth now, in pounds: units times the latest price, converted 
 
 Profit or loss in pounds. What you got back from sales and dividends, plus what you still hold is worth today, minus everything you paid, commission included.
 
-Realised is the part from sales. Unrealised is the part on what you still hold.
-
 ## Net cost per unit {#net-cost}
 
 What each unit you still hold has really cost you: everything paid in, less money back from sales and dividends, divided by the units held. Shown in the holding's own currency. A price above it means you are ahead overall.
 
 ## Capital employed {#capital-employed}
 
-The money you had in a holding, at what you paid for it, day by day. Days is how many days you held any; Avg £ is the typical amount over those days; Peak £ is the most at any one time. Cur £ is the amount in it today (0 once sold out).
+How much you had in a holding, at market value, day by day. Days is how many days you held any; Avg £ is the typical value over those days; Peak £ is the most at any one time. Cur £ is its value today (0 once sold out).
 
-## Return on capital (ROCE) {#roce}
+## XIRR {#xirr}
 
-P&L divided by the average money you had invested: how hard your money worked while it was in the holding.
+The yearly return on the money you actually put in and took out, counting when each amount moved. Every buy, sale and dividend is a dated cash flow and today's value is the last one; XIRR is the yearly rate that makes them balance. Taking profits out does not distort it. Under 180 days it is greyed out, because a few weeks scaled up to a year gives misleading numbers.
 
-## Annualised return {#roce-annualised}
+## Period return {#period-return}
 
-The same return scaled to one year, so a holding kept for months and one kept for years can be compared. Not compounded.
+What the XIRR adds up to over the whole time you held the holding, from the first trade to today (or to the last trade, once sold out).
 
 ## FX P&L {#fx-pnl}
 

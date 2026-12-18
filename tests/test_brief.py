@@ -63,7 +63,8 @@ def test_holdings_pnl_matches_the_pnl_tab(book):
     rows = {r[1]: r for r in _rows(md, "Holdings")}
     frame = pp.pnl_frame(False).set_index("fund_id")
     for fid in ("YF:NVDA", "YF:PHGP.L", "COMPOSITE:HSBC_EM"):
-        assert abs(_gbp(rows[fid][10]) - frame.at[fid, "Unrealised GBP"]) < 1
+        assert abs(_gbp(rows[fid][10]) - frame.at[fid, "P&L GBP"]) < 1
+        assert rows[fid][11] == f"{frame.at[fid, 'XIRR'] * 100:+.1f}%"
         ytd = frame.at[fid, "YTD %"] * 100
         assert rows[fid][9] == f"{ytd:+.1f}%"
 

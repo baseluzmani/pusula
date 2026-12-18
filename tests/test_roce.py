@@ -10,7 +10,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core.roce import compute_position, aggregate
+from core.roce import compute_position, aggregate, npv
 
 ASOF = pd.Timestamp("2026-09-02")
 
@@ -79,28 +79,28 @@ def test_engine():
         print(f"  realised   £{p.realised:>10,.0f}")
         print(f"  unrealised £{p.unrealised:>10,.0f}")
         print(f"  total P&L  £{p.total_pnl:>10,.0f}   (ledger recon £{recon:,.0f})")
-        print(f"  days deployed {p.days_deployed:>5,}   capital-days £{p.capital_days:>14,.0f}")
-        print(f"  avg capital  £{p.avg_capital:>10,.0f}   peak £{p.peak_capital:,.0f}")
-        print(f"  ROCE {p.roce_total:>7.2%}   annualised {p.roce_annualised:>7.2%}")
-        ident = p.roce_total * 365 / p.days_deployed
-        print(f"  identity check: {ident:.6%} vs {p.roce_annualised:.6%}  "
-              f"{'OK' if abs(ident - p.roce_annualised) < 1e-9 else 'FAIL'}")
+        print(f"  days held {p.days_deployed:>5,}   avg value £{p.avg_value:>10,.0f}"
+              f"   peak £{p.peak_value:,.0f}   value £{p.value:,.0f}")
+        rate = "none" if p.xirr is None else f"{p.xirr:.2%}"
+        print(f"  XIRR {rate}   period {p.period_return}")
         assert abs(recon - p.total_pnl) < 0.01, "ledger reconciliation failed"
+        # The rate solves the position's own flows.
+        if p.xirr is not None:
+            assert abs(npv(p.flows, p.xirr)) < 1e-6 * p.flows.abs().sum()
+        # Without price history every held day is valued at cost, except
+        # today, which uses the mark - so Peak is never below today's value.
+        assert p.peak_value >= p.value - 1e-9
 
     b = aggregate(results)
     print("\n" + "=" * 60)
     print("BASKET (all three)")
     print(f"  total P&L    £{b.total_pnl:,.0f}")
-    print(f"  capital-days £{b.capital_days:,.0f}   (sum of parts "
-          f"£{sum(p.capital_days for p in results):,.0f})")
-    print(f"  days deployed {b.days_deployed:,}  avg £{b.avg_capital:,.0f}  peak £{b.peak_capital:,.0f}")
-    print(f"  ROCE {b.roce_total:.2%}   annualised {b.roce_annualised:.2%}")
-    w = sum((p.capital_days / b.capital_days) * p.roce_annualised for p in results)
-    print(f"  weighted contributions {w:.6%} vs {b.roce_annualised:.6%}  "
-          f"{'OK' if abs(w - b.roce_annualised) < 1e-9 else 'FAIL'}")
-    for p in sorted(results, key=lambda x: -x.capital_days):
-        print(f"    {p.instrument:<24} {p.capital_days / b.capital_days:>6.1%} of capital-days"
-              f"   {p.roce_annualised:>+7.1%}")
+    print(f"  days held {b.days_deployed:,}  avg £{b.avg_value:,.0f}  peak £{b.peak_value:,.0f}")
+    print(f"  XIRR {b.xirr}   period {b.period_return}")
+    assert abs(b.total_pnl - sum(p.total_pnl for p in results)) < 0.01
+    assert abs(b.value - sum(p.value for p in results)) < 0.01
+    assert b.xirr is not None
+    assert abs(npv(b.flows, b.xirr)) < 1e-6 * b.flows.abs().sum()
 
 
 if __name__ == "__main__":

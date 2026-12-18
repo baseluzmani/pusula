@@ -32,7 +32,7 @@ Profit and loss for each holding in pounds: what you have made or lost so far, i
 
 Open holdings show by default. "Show closed" adds holdings you have sold completely. "Compact view" keeps only prices and recent returns. The return columns are shaded so the best and worst movers stand out.
 
-Terms: pnl, net-cost, roce, roce-annualised, period-returns
+Terms: pnl, net-cost, period-return, xirr, period-returns
 
 ### P&L table {#table}
 
@@ -40,11 +40,11 @@ One row per holding. The bottom row adds up value, P&L and today's move in pound
 
 ## P&L ROCI
 
-The return on the money you actually had invested in each holding, and for how long.
+How much you had in each holding, what it made, and the yearly return on the money you actually put in and took out (XIRR).
 
 Making £1,000 on £10,000 held for a month is better than making it over three years. This tab shows that difference. Tick rows to see them as one combined basket. It always covers your whole history; there is no date filter.
 
-Terms: capital-employed, pnl, fx-pnl, roce, roce-annualised, volatility, max-drawdown, sharpe, net-cost
+Terms: capital-employed, pnl, fx-pnl, period-return, xirr, volatility, max-drawdown, sharpe, net-cost
 
 ### Holdings table {#table}
 
@@ -52,11 +52,11 @@ One row per holding; closed ones on request. "Last buy" and "Last sell" show how
 
 ### Basket summary {#basket}
 
-The ticked rows treated as one holding: money invested, P&L and return for the group as a whole.
+The ticked rows treated as one holding: value, P&L and return for the group as a whole. Their cash flows are pooled and one XIRR is worked out, rather than averaging the rows.
 
 ### Capital employed chart {#capital-chart}
 
-How much money was invested over time, at what you paid.
+How much the basket was worth over time, at market value.
 
 ### Validation {#validation}
 

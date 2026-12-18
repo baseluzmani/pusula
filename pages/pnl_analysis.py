@@ -4,10 +4,10 @@ pages.pnl_analysis
 
 Portfolio > P&L analysis.
 
-Return on capital employed per instrument, with manual basket aggregation.
-All figures come from core.roce and cover the full ledger — this page has no
-date filter by design, because a windowed ROCE needs an opening and closing
-mark and the unrealised P&L at a window start is not zero.
+Market value, P&L and money-weighted return (XIRR) per instrument, with
+manual basket aggregation. All figures come from core.roce and cover the full
+ledger - this page has no date filter by design, because a windowed return
+needs an opening value at the window start.
 
 Rendered as a tab inside pages/portfolio.py, which calls render().
 Deliberately does NOT call dash.register_page - it is a sub-tab, not a
@@ -68,11 +68,14 @@ def get_data() -> dict:
     Flask-Caching and a short TTL rather than reintroducing a dict that nothing
     invalidates.
     """
-    members = compute_all()
-    _, approx, unpriceable = load_latest_prices()
     asof = pd.Timestamp.today().normalize()
     trades = load_trades()
-    risk = risk_engine.compute_risk(trades, asof)
+    # GBP closes are read once and shared: the engine turns them into daily
+    # market value, core.risk into daily returns.
+    closes = risk_engine.load_gbp_closes(trades)
+    members = compute_all(asof, trades=trades, closes=closes)
+    _, approx, unpriceable = load_latest_prices()
+    risk = risk_engine.compute_risk(trades, asof, closes=closes)
     return dict(
         trades=trades,
         risk=risk,
@@ -84,7 +87,7 @@ def get_data() -> dict:
         unpriceable=unpriceable,
         n_closed=sum(1 for p in members if p.status == "closed"),
         # Open positions with no mark, or ledgers that failed to walk. These
-        # report realised P&L only and are left out of the basket.
+        # have no value or XIRR and are left out of the basket.
         n_unpriced=sum(1 for p in members if not p.priced),
     )
 
@@ -219,9 +222,9 @@ def _money_text(col: str) -> list[dict]:
     ]
 
 
-# First column of each header group (Capital employed, P&L £, ROCE, Risk
+# First column of each header group (Capital employed, P&L £, Return, Risk
 # while held, Last buy, Last sell). Keep in step with TABLE_COLUMNS.
-GROUP_STARTS = ["days_deployed", "realised", "roce_total", "vol",
+GROUP_STARTS = ["days_deployed", "fx_pnl", "period_return", "vol",
                 "last_buy", "last_sell"]
 GROUP_LINE = "inset 1px 0 0 #6b7280"
 
@@ -263,19 +266,18 @@ TABLE_STYLE = dict(
          "fontVariantNumeric": "tabular-nums", "minWidth": "52px"},
     ],
     style_data_conditional=(
-        _rate_bands("roce_total")
-        + _rate_bands("roce_annualised")
-        # Before the closed-row rule, like ROCE, so closed rows show it plain.
+        _rate_bands("period_return", optional=True)
+        + _rate_bands("xirr", optional=True)
+        # Before the closed-row rule, like the returns, so closed rows show
+        # it plain.
         + _sharpe_bands()
         + _money_text("total_pnl")
-        + _money_text("realised")
-        + _money_text("unrealised")
         + _money_text("fx_pnl")
         + [
-            # Under MIN_DAYS_TO_ANNUALISE the rate - and the mean return in
-            # Sharpe - is too noisy to read, so both are greyed out.
+            # Under MIN_DAYS_TO_ANNUALISE the yearly rate - and the mean
+            # return in Sharpe - is too noisy to read, so both are greyed out.
             {"if": {"filter_query": "{_short} = 1",
-                    "column_id": ["roce_annualised", "sharpe"]},
+                    "column_id": ["xirr", "sharpe"]},
              "color": "#c0c4cc", "fontStyle": "italic",
              "backgroundColor": "transparent"},
             {"if": {"filter_query": "{status} = closed"},
@@ -316,25 +318,21 @@ _AGO = Format(precision=0, scheme=Scheme.fixed, group=Group.yes,
 TABLE_COLUMNS = [
     dict(id="name", name=["", "Instrument"], type="text"),
     dict(id="net_cost", name=["", "Net cost"], type="text"),
+    # Market value (exposure), from core.roce's daily_value.
     dict(id="days_deployed", name=["Capital employed", "Days"], type="numeric",
          format=_INT),
-    dict(id="avg_capital", name=["Capital employed", "Avg £"], type="numeric",
+    dict(id="avg_value", name=["Capital employed", "Avg £"], type="numeric",
          format=_INT),
-    dict(id="peak_capital", name=["Capital employed", "Peak £"], type="numeric",
+    dict(id="peak_value", name=["Capital employed", "Peak £"], type="numeric",
          format=_INT),
-    # Book cost today; 0 for a closed position.
-    dict(id="current_capital", name=["Capital employed", "Cur £"],
-         type="numeric", format=_INT),
-    dict(id="realised", name=["P&L £", "Real"], type="numeric", format=_INT),
-    dict(id="unrealised", name=["P&L £", "Unreal"], type="numeric",
+    dict(id="value", name=["Capital employed", "Cur £"], type="numeric",
          format=_INT),
     dict(id="fx_pnl", name=["P&L £", "of/w FX"], type="numeric",
          format=_INT),
     dict(id="total_pnl", name=["P&L £", "Total"], type="numeric", format=_INT),
-    # Not "Total": it would sit next to P&L's "Total" and the two merge.
-    dict(id="roce_total", name=["ROCE", "To date"], type="numeric", format=_PCT),
-    dict(id="roce_annualised", name=["ROCE", "Annu"], type="numeric",
+    dict(id="period_return", name=["Return", "Period"], type="numeric",
          format=_PCT),
+    dict(id="xirr", name=["Return", "XIRR"], type="numeric", format=_PCT),
     # core.risk: daily GBP returns over the days the position was held.
     dict(id="vol", name=["Risk while held", "Vol"], type="numeric", format=_PCT),
     dict(id="max_dd", name=["Risk while held", "Max DD"], type="numeric",
@@ -351,14 +349,27 @@ TABLE_COLUMNS = [
 ]
 
 
-# Full names for the shortened column headers, shown on hover (second
-# header row only; the group row needs none).
+# Hover text for the column headers (second header row only; the group row
+# needs none): the full name, and what the figure is where it is not obvious.
 HEADER_TIPS = {
-    "current_capital": "Current capital employed (book cost today)",
-    "realised": "Realised P&L",
-    "unrealised": "Unrealised P&L",
-    "fx_pnl": "Of which FX",
-    "roce_annualised": "Annualised ROCE",
+    "net_cost": "Net cost per unit: everything paid in, less sale proceeds "
+                "and dividends, divided by the units still held. In the "
+                "holding's own currency",
+    "days_deployed": "Days held: calendar days with units held at the close",
+    "avg_value": "Average market value over the days held, in GBP",
+    "peak_value": "Highest market value at any close while held, in GBP",
+    "value": "Current market value in GBP; 0 once sold out",
+    "fx_pnl": "Of which FX: the part of Total P&L that came from exchange "
+              "rates moving",
+    "total_pnl": "Total P&L in GBP: value today plus everything taken out "
+                 "(sales, dividends), less everything paid in (buys, "
+                 "commission)",
+    "period_return": "Period return: the XIRR compounded over the whole "
+                     "holding period, from the first trade to today (or to "
+                     "the last trade, if sold out)",
+    "xirr": "XIRR: annual money-weighted return, from every dated cash flow "
+            "and today's value. Greyed under "
+            f"{MIN_DAYS_TO_ANNUALISE} days, where a yearly rate is misleading",
     "ret_buy": "Return since last buy",
     "ret_sell": "Return since last sell",
 }
@@ -451,6 +462,13 @@ def tooltips(rows: list[dict]) -> list[dict]:
             if r.get("_short"):
                 parts.append(f"under {MIN_DAYS_TO_ANNUALISE} days, too few to rely on")
             t["sharpe"] = " \u00b7 ".join(parts)
+        if r.get("_span"):
+            t["period_return"] = r["_span"]
+            t["xirr"] = r["_span"]
+        if r.get("_value_gaps"):
+            t["avg_value"] = t["peak_value"] = (
+                f"{r['_value_gaps']:,} held days had no price yet and are "
+                "valued at cost")
         if r.get("_risk_missing"):
             note = f"{r['_risk_missing']:,} held days had no price and are left out"
             t["vol"] = t["max_dd"] = note
@@ -488,15 +506,15 @@ def positions_to_rows(members: list[Position], asof: pd.Timestamp,
                 p.net_cost_native, p.qty, p.currency,
                 instruments.get(p.instrument, {}).get("price_unit")),
             "days_deployed": p.days_deployed,
-            "avg_capital": p.avg_capital,
-            "peak_capital": p.peak_capital,
-            "current_capital": p.book_cost,
-            "realised": p.realised,
-            "unrealised": p.unrealised,
+            "avg_value": p.avg_value,
+            "peak_value": p.peak_value,
+            "value": p.value,
+            "_value_gaps": p.value_gap_days,
             "fx_pnl": p.fx_pnl,
             "total_pnl": p.total_pnl,
-            "roce_total": p.roce_total,
-            "roce_annualised": p.roce_annualised,
+            "period_return": p.period_return,
+            "xirr": p.xirr,
+            "_span": span_text(p.start_date, p.end_date, p.status == "open"),
             # 1/0, not True/False: the table's filter "{_short} = 1" never
             # matches a boolean, so short holdings were never greyed out.
             "_short": int(p.days_deployed < MIN_DAYS_TO_ANNUALISE),
@@ -504,6 +522,15 @@ def positions_to_rows(members: list[Position], asof: pd.Timestamp,
             **risk_cells(risk_by_id.get(p.instrument)),
         })
     return rows
+
+
+def span_text(start, end, open_: bool) -> str:
+    """'18 May 2026 to today, 0.6 years' - the stretch a return covers."""
+    if start is None or end is None:
+        return ""
+    years = (pd.Timestamp(end) - pd.Timestamp(start)).days / 365
+    to = "today" if open_ else f"{pd.Timestamp(end):%d %b %Y}"
+    return f"{pd.Timestamp(start):%d %b %Y} to {to}, {years:.1f} years"
 
 
 def metric(label: str, value: str, sub: str = "") -> html.Div:
@@ -524,10 +551,12 @@ def _render_inner() -> html.Div:
         style={"fontFamily": "system-ui, sans-serif"},
         children=[
             html.P(
-                "Return on capital employed per instrument. Tick rows to pool them "
-                "into a basket — capital-days and P&L are summed, then the rate is "
-                "computed once. Figures cover the full ledger and ignore any date "
-                "filter set elsewhere.",
+                "Market value, P&L and return per instrument. Return is XIRR: "
+                "the yearly rate earned on the money actually put in and taken "
+                "out, on the dates it moved. Tick rows to pool them into a "
+                "basket - cash flows and daily values are summed, then the "
+                "return is solved once. Figures cover the full ledger and "
+                "ignore any date filter set elsewhere.",
                 style={"color": "#6b7280", "maxWidth": "70ch"},
             ),
 
@@ -594,8 +623,8 @@ def _render_inner() -> html.Div:
                      style={"fontSize": "12px", "color": "#6b7280"}),
 
             html.Div(export.csv_button(
-                PREFIX + "capital", "Download the basket's daily capital "
-                "employed as CSV, one column per instrument"),
+                PREFIX + "capital", "Download the basket's daily market "
+                "value as CSV, one column per instrument"),
                      style={"display": "flex", "justifyContent": "flex-end"}),
             dcc.Graph(id=PREFIX + "exposure"),
 
@@ -733,20 +762,29 @@ def update_basket(selected, _version):
         return [], "", empty, ""
 
     b = aggregate(chosen)
+    if b is None:
+        return ([], "None of the ticked rows has a price, so there is no "
+                "basket to show.", go.Figure(), "")
     can_annualise = b.days_deployed >= MIN_DAYS_TO_ANNUALISE
+    is_open = any(p.qty > 0 for p in b.members)
+
+    def pct(v):
+        return "\u2014" if v is None else f"{v:.1%}"
 
     cards = [
         metric("Instruments", f"{len(chosen)}"),
         metric("Total P&L", f"£{b.total_pnl:,.0f}",
-               f"realised £{b.realised:,.0f} / unrealised £{b.unrealised:,.0f}"),
-        metric("Avg capital", f"£{b.avg_capital:,.0f}",
-               f"peak £{b.peak_capital:,.0f}"),
-        metric("Days deployed", f"{b.days_deployed:,}",
+               f"of which FX £{b.fx_pnl:,.0f}"),
+        metric("Avg value", f"£{b.avg_value:,.0f}",
+               f"peak £{b.peak_value:,.0f}"),
+        metric("Value today", f"£{b.value:,.0f}"),
+        metric("Days held", f"{b.days_deployed:,}",
                "union, flat days excluded"),
-        metric("ROCE", f"{b.roce_total:.1%}", "over the period"),
-        metric("Annualised",
-               f"{b.roce_annualised:.1%}" if can_annualise else "—",
-               "" if can_annualise else f"under {MIN_DAYS_TO_ANNUALISE} days"),
+        metric("Period return", pct(b.period_return),
+               span_text(b.start_date, b.end_date, is_open)),
+        metric("XIRR", pct(b.xirr),
+               "a year" if can_annualise
+               else f"under {MIN_DAYS_TO_ANNUALISE} days, too few to rely on"),
     ]
 
     # Risk of the basket as held: each day's summed GBP P&L over summed
@@ -767,35 +805,44 @@ def update_basket(selected, _version):
                else f"under {MIN_DAYS_TO_ANNUALISE} days, too few to rely on"),
     ]
 
-    contrib = sorted(chosen, key=lambda p: p.capital_days, reverse=True)
-    note = "Contribution to annualised rate:  " + "   ·   ".join(
-        f"{p.name}: {p.capital_days / b.capital_days:.0%} of capital-days, "
-        f"{p.roce_annualised:+.1%}"
-        for p in contrib
+    contrib = sorted(b.members, key=lambda p: p.avg_value, reverse=True)
+    note = "Share of basket P&L:  " + "   \u00b7   ".join(
+        f"{p.name}: £{p.total_pnl:,.0f}"
+        + (f" ({p.total_pnl / b.total_pnl:.0%})" if b.total_pnl else "")
+        for p in sorted(b.members, key=lambda p: abs(p.total_pnl), reverse=True)
     )
 
     fig = go.Figure()
     for p in contrib:
-        s = p.daily_book.reindex(b.daily_book.index).fillna(0.0)
+        s = p.daily_value.reindex(b.daily_value.index).fillna(0.0)
         fig.add_trace(go.Scatter(
             x=s.index, y=s.values, name=p.name, mode="lines",
             line=dict(width=0.5), stackgroup="one",
             hovertemplate="%{y:,.0f}<extra>%{fullData.name}</extra>",
         ))
-    fig.add_hline(y=b.avg_capital, line_dash="dash", line_color="#374151",
-                  annotation_text=f"average £{b.avg_capital:,.0f}",
+    fig.add_hline(y=b.avg_value, line_dash="dash", line_color="#374151",
+                  annotation_text=f"average £{b.avg_value:,.0f}",
                   annotation_position="top left")
-    fig.add_hline(y=b.peak_capital, line_dash="dot", line_color="#9ca3af",
-                  annotation_text=f"peak £{b.peak_capital:,.0f}",
+    fig.add_hline(y=b.peak_value, line_dash="dot", line_color="#9ca3af",
+                  annotation_text=f"peak £{b.peak_value:,.0f}",
                   annotation_position="bottom left")
     fig.update_layout(
         template="simple_white", height=440, hovermode="x unified",
-        title="Capital employed (book cost)", yaxis_title="£",
+        title="Capital employed (market value)", yaxis_title="£",
         margin=dict(t=50, b=40),
         legend=dict(orientation="h", yanchor="bottom", y=-0.25),
     )
 
     checks = validate(chosen, b, data["trades"])
+    cost_days = [(p.instrument, p.value_gap_days) for p in b.members
+                 if p.value_gap_days]
+    checks.append((
+        "Every held day has a price (value columns)",
+        not cost_days,
+        "all priced" if not cost_days else
+        f"{len(cost_days)} valued at cost on days with no price: "
+        + ", ".join(f"{i} ({n} days)" for i, n in cost_days[:5]),
+    ))
     gaps = [(p.instrument, risk.by_id[p.instrument].missing_days) for p in chosen
             if p.instrument in risk.by_id and risk.by_id[p.instrument].missing_days]
     checks.append((
@@ -852,16 +899,16 @@ def table_frame(term, n_clicks) -> pd.DataFrame:
             "Net cost": fin.native_cost_value(p.net_cost_native, p.qty,
                                               p.currency,
                                               inst.get("price_unit")),
-            "Days deployed": p.days_deployed,
-            "Avg capital GBP": p.avg_capital,
-            "Peak capital GBP": p.peak_capital,
-            "Current capital GBP": p.book_cost,
-            "Realised GBP": p.realised,
-            "Unrealised GBP": p.unrealised,
+            "Days held": p.days_deployed,
+            "Avg value GBP": p.avg_value,
+            "Peak value GBP": p.peak_value,
+            "Value GBP": p.value,
             "FX P&L GBP": p.fx_pnl,
             "Total P&L GBP": p.total_pnl,
-            "ROCE": p.roce_total,
-            "ROCE annualised": p.roce_annualised,
+            "First trade": _date(p.start_date),
+            "Period end": _date(p.end_date),
+            "Period return": p.period_return,
+            "XIRR": p.xirr,
             "Vol": r.get("vol"),
             "Max DD": r.get("max_dd"),
             "Sharpe": r.get("sharpe"),
@@ -882,18 +929,20 @@ def table_frame(term, n_clicks) -> pd.DataFrame:
 
 
 def capital_frame(selected) -> pd.DataFrame | None:
-    """The basket chart's series: daily capital employed (book cost, GBP)
-    per selected instrument. None when nothing is ticked."""
+    """The basket chart's series: daily market value (GBP) per selected
+    instrument. None when nothing is ticked or nothing ticked is priced."""
     data = get_data()
     by_id = data["by_id"]
     chosen = [by_id[i] for i in (selected or []) if i in by_id]
     if not chosen:
         return None
     b = aggregate(chosen)
-    contrib = sorted(chosen, key=lambda p: p.capital_days, reverse=True)
-    cols = {p.name: p.daily_book.reindex(b.daily_book.index).fillna(0.0)
+    if b is None:
+        return None
+    contrib = sorted(b.members, key=lambda p: p.avg_value, reverse=True)
+    cols = {p.name: p.daily_value.reindex(b.daily_value.index).fillna(0.0)
             for p in contrib}
-    df = pd.DataFrame(cols, index=b.daily_book.index)
+    df = pd.DataFrame(cols, index=b.daily_value.index)
     df.index = pd.to_datetime(df.index)
     return df.rename_axis("Date").reset_index()
 
@@ -915,5 +964,5 @@ def _csv_capital(_n, selected):
     df = capital_frame(selected)
     if df is None:
         return no_update
-    return export.send(df, "pnl_roci_capital_employed",
+    return export.send(df, "pnl_roci_market_value",
                        money=[c for c in df.columns if c != "Date"])

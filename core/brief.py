@@ -8,7 +8,7 @@ Sections (pick any; SECTIONS order is the order in the brief):
                    change against the snapshots nearest 1 week, 1 month and
                    the end of last year
     holdings       every holding: type, category, account, weight, value,
-                   latest day move, 1M / YTD return, unrealised P&L
+                   latest day move, 1M / YTD return, P&L and XIRR
     allocation     by asset type and by account
     transactions   the last TXN_DAYS days of trades and dividends
     market         indices, VIX, Fear & Greed, US and UK 10-year yields,
@@ -17,7 +17,8 @@ Sections (pick any; SECTIONS order is the order in the brief):
 Figures come from the same code as the screens: values as the Portfolio tab
 (core.valuation), returns as the P&L tab (core.finance.returns_map, in each
 instrument's own currency), day moves as the Heatmap's day-move map
-(core.daymove), P&L as the P&L tab (core.finance.position_pnl). Weights are
+(core.daymove), P&L as the P&L tab (core.finance.position_pnl), XIRR as
+P&L ROCI (core.roce). Weights are
 of investments - holdings and cash, not the house or the mortgage - which
 the summary shows on their own lines.
 
@@ -31,7 +32,7 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 
-from core import daymove, finance as fin, valuation as val
+from core import daymove, finance as fin, roce, valuation as val
 from core.repo import macro
 from core.repo import portfolio as repo
 
@@ -238,6 +239,10 @@ def holdings(book) -> str:
         return "## Holdings\n\n_No holdings._"
     accounts = _accounts_by_fund()
     pnl = _pnl(book)
+    try:
+        rates = {k: v.xirr for k, v in roce.roce_map().items()}
+    except Exception:                                   # noqa: BLE001
+        rates = {}                                      # brief still builds
     moves = (book["moves"].set_index("fund_id")
              if not book["moves"].empty else pd.DataFrame())
     rows, stale_any = [], False
@@ -253,15 +258,15 @@ def holdings(book) -> str:
                     day += f" ({pd.Timestamp(m['move_date']):%d %b})"
                     stale_any = True
         p = pnl.get(r.fund_id) or {}
-        unrl, basis = p.get("unrealised"), p.get("cost_basis")
+        rate = rates.get(r.fund_id)
         rows.append([
             r.name, r.fund_id, r.asset_type, r.category,
             accounts.get(r.fund_id, "—"),
             _pct(r.value / total * 100 if total and r.value else None,
                  1, sign=False),
             _gbp(r.value), day, _pct(ret.get("1M")), _pct(ret.get("YTD")),
-            _gbp(unrl),
-            _pct(unrl / basis * 100 if unrl is not None and basis else None),
+            _gbp(p.get("pnl")),
+            _pct(rate * 100 if rate is not None else None),
         ])
     if book["cash"]:
         rows.append(["Cash", "CASH", "Cash", "Cash", "—",
@@ -270,15 +275,17 @@ def holdings(book) -> str:
     notes = ["Weight is of investments (holdings plus cash).",
              "1M and YTD are price returns in each instrument's own "
              "currency.",
-             "Unrealised P&L is in GBP against average cost; % is of the "
-             "cost of the units still held."]
+             "P&L is in GBP: value today plus money taken out (sales, "
+             "dividends), less money put in. XIRR is the yearly "
+             "money-weighted return on those cash flows; under 180 days "
+             "held it is not reliable."]
     if stale_any:
         notes.append("A date after a day move means the holding has not "
                       "been priced today (funds priced after the close); "
                       "the move shown is its latest.")
     return ("## Holdings\n\n" + table(
         ["Holding", "ID", "Type", "Category", "Account", "Weight", "Value",
-         "Day", "1M", "YTD", "Unrl P&L", "Unrl %"], rows,
+         "Day", "1M", "YTD", "P&L", "XIRR"], rows,
         {5, 6, 7, 8, 9, 10, 11}) + "\n\n" + " ".join(notes))
 
 

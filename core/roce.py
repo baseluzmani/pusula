@@ -2,65 +2,70 @@
 core.roce
 =========
 
-Return-on-capital-employed engine. Read-only; writes nothing to the database.
+Position engine for the P&L ROCI tab: P&L, market-value exposure and
+money-weighted return (XIRR) per instrument and for a basket. Read-only;
+writes nothing to the database. Nothing here knows about Dash.
 
-Consumed by pages/pnl_analysis.py, and intended to be the single source of
-these numbers when the P&L page is rebuilt. Nothing here knows about Dash.
+The module name is historical: it began as a return-on-capital-employed
+engine. ROCE was replaced by XIRR in Dec 2026, because ROCE divides by a
+cost-based capital figure and reads oddly once profits have been taken out,
+while XIRR works straight from the dated cash flows.
 
 
 METRIC CONTRACT
 ---------------
-These definitions are the thing the P&L page will later depend on, so they are
-fixed here and everything else is derived from them.
-
-    capital_days     Sum over calendar days of the book cost of the open
-                     position, in GBP-days. Flat days contribute zero.
-    days_deployed    Count of days where book cost > 0.
-    avg_capital      capital_days / days_deployed
-    peak_capital     max daily book cost
-    roce_total       total_pnl / avg_capital
-    roce_annualised  365 * total_pnl / capital_days      (simple, not compound)
-
-Total and annualised tie exactly, by construction:
-
-    roce_annualised == roce_total * 365 / days_deployed
+    total_pnl        value today + everything taken out (sell proceeds,
+                     dividends) - everything paid in (buys, commission)
+    days_deployed    Count of calendar days with units held at the close.
+    daily_value      Market value in GBP at each day's close, units held x
+                     that day's GBP close (carried forward over weekends and
+                     holidays). A held day with no close yet uses book cost
+                     instead and is counted in value_gap_days.
+    avg_value        mean of daily_value over the held days
+    peak_value       max of daily_value
+    value            market value today (0 once sold out)
+    flows            dated GBP cash flows: buys negative, sells and dividends
+                     positive, today's value added as a final inflow while
+                     anything is held. Same-date flows are summed.
+    xirr             the annual rate r that makes the present value of flows
+                     zero:  sum(cf_i / (1 + r) ** (days_i / 365)) = 0
+    period_return    (1 + xirr) ** years - 1, years = (end - start) / 365;
+                     start is the first trade, end is today while held, else
+                     the last trade. The whole-period return the XIRR implies.
 
 Aggregation across instruments:
 
-    basket capital_days   = sum of instrument capital_days
-    basket total_pnl      = sum of instrument total_pnl
-    basket days_deployed  = days where the SUMMED book cost > 0   (union, not sum)
-    basket peak_capital   = max of the SUMMED series              (not sum of peaks)
-    basket annualised     = sum(w_i * annualised_i), w_i = capital_days_i / total
-
-The last identity is what makes the contribution column meaningful: an
-instrument's pull on the basket rate is exactly its share of capital-days.
+    basket daily_value   = SUMMED series; avg and peak are taken on the sum
+    basket days          = days where the summed value > 0   (union, not sum)
+    basket flows         = members' flows pooled by date, one XIRR solved
+                           on them - never an average of member rates
 
 
 COST METHOD
 -----------
-Weighted average cost. Within a single date, buys are processed before sells.
-That is deterministic and it avoids a transient short position on same-day
-round trips (e.g. the 2026-06-25 buy 1,000 / sell 2,000 pair in wheat).
+Weighted average cost is still walked, but only feeds the figures that need
+a cost: book cost for days with no price, fx_pnl and net cost per unit.
+Within a single date, buys are processed before sells. That is
+deterministic and it avoids a transient short position on same-day round
+trips (e.g. the 2026-06-25 buy 1,000 / sell 2,000 pair in wheat).
 
-Dividends are booked to realised P&L, not netted off book cost. Both give the
-same total P&L, but cost-reduction shrinks the ROCE denominator and can turn
-it negative on a long-held income position, which would flip the sign of a
-profitable holding.
+Dividends are cash in: a positive flow for XIRR and part of total_pnl.
 
 The engine always runs over the FULL ledger. There is no date filter on this
-page by design: a windowed ROCE needs an opening and closing mark, and the
-unrealised P&L at a window start is not zero. That is a separate problem.
+page by design: a windowed return needs an opening value, which is a
+separate problem.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import numpy as np
 import pandas as pd
 
 from core import db
 from core import finance as fin
+from core import risk as risk_engine
 from core import valuation
 from core.repo import portfolio as repo
 
@@ -234,14 +239,25 @@ class Position:
     unrealised: float
     total_pnl: float
     daily_book: pd.Series
-    capital_days: float
     days_deployed: int
-    avg_capital: float
-    peak_capital: float
-    roce_total: float
-    roce_annualised: float
     latest_price: float
     realised_events: pd.Series = field(repr=False, default_factory=pd.Series)
+
+    # Exposure: market value in GBP. See METRIC CONTRACT.
+    daily_value: pd.Series = field(repr=False, default_factory=pd.Series)
+    value: float = 0.0
+    avg_value: float = 0.0
+    peak_value: float = 0.0
+    # Held days with no close to value them, valued at book cost instead.
+    value_gap_days: int = 0
+
+    # Money-weighted return. None when it cannot be solved: no mark, a
+    # same-day round trip (no time passes), or flows all one sign.
+    flows: pd.Series = field(repr=False, default_factory=pd.Series)
+    xirr: float | None = None
+    period_return: float | None = None
+    start_date: pd.Timestamp | None = None
+    end_date: pd.Timestamp | None = None
 
     # False when an OPEN position has no usable mark, so unrealised P&L is
     # unknown rather than zero. Such a position reports realised P&L only and
@@ -343,6 +359,106 @@ def _last_fill(side: pd.DataFrame) -> tuple[pd.Timestamp | None, float | None]:
     return date, float((qty[ok] * px[ok]).sum() / qty[ok].sum())
 
 
+# --------------------------------------------------------------------------
+# XIRR
+# --------------------------------------------------------------------------
+
+DAYS_IN_YEAR = 365.0
+
+# Solved for x = ln(1 + r) on this range, so r runs from about -100% to a
+# huge number. A few days' holding annualises to absurd rates; beyond the
+# range the rate is reported as None rather than as a wrong finite figure.
+_X_GRID = np.linspace(-30.0, 30.0, 3001)
+
+
+def _years(index: pd.DatetimeIndex) -> np.ndarray:
+    return ((index - index[0]).days.to_numpy(dtype=float)) / DAYS_IN_YEAR
+
+
+def npv(flows: pd.Series, rate: float) -> float:
+    """Present value at the first flow's date, at an annual rate."""
+    f = flows.groupby(level=0).sum().sort_index()
+    if f.empty:
+        return 0.0
+    t = _years(pd.DatetimeIndex(f.index))
+    return float(np.sum(f.to_numpy(dtype=float) * np.exp(-np.log1p(rate) * t)))
+
+
+def xirr(flows: pd.Series) -> float | None:
+    """Annual money-weighted return of dated cash flows (Excel's XIRR).
+
+    flows: GBP amounts on dates, negative = money in, positive = money out
+    (or today's value). Same-date amounts are summed.
+
+    Several roots are possible in principle when flows change sign many
+    times; the one closest to 0% is returned, which is the conventional
+    choice. None when there is no root: fewer than two dates, flows all one
+    sign, or a rate outside the solver's range.
+    """
+    f = flows.groupby(level=0).sum().sort_index()
+    f = f[f.abs() > 1e-9]
+    if len(f) < 2 or (f > 0).all() or (f < 0).all():
+        return None
+    t = _years(pd.DatetimeIndex(f.index))
+    if t[-1] <= 0:
+        return None
+    v = f.to_numpy(dtype=float)
+
+    def value(x: np.ndarray | float):
+        return np.exp(-np.multiply.outer(x, t)) @ v
+
+    on_grid = value(_X_GRID)
+    sign = np.sign(on_grid)
+    brackets = np.nonzero(sign[:-1] * sign[1:] <= 0)[0]
+    if brackets.size == 0:
+        return None
+    # The bracket nearest x = 0, i.e. the rate nearest 0%.
+    i = brackets[np.argmin(np.abs(_X_GRID[brackets]))]
+    lo, hi = _X_GRID[i], _X_GRID[i + 1]
+    f_lo = on_grid[i]
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        f_mid = value(mid)
+        if (f_mid > 0) == (f_lo > 0):
+            lo, f_lo = mid, f_mid
+        else:
+            hi = mid
+    return float(np.expm1((lo + hi) / 2))
+
+
+def period_return(rate: float | None, start: pd.Timestamp | None,
+                  end: pd.Timestamp | None) -> float | None:
+    """The whole-period return an annual rate implies between two dates."""
+    if rate is None or start is None or end is None:
+        return None
+    years = (pd.Timestamp(end) - pd.Timestamp(start)).days / DAYS_IN_YEAR
+    if years <= 0:
+        return None
+    return float((1.0 + rate) ** years - 1.0)
+
+
+def _exposure(qty_daily: pd.Series, book_daily: pd.Series,
+              closes_gbp: pd.Series | None) -> tuple[pd.Series, int]:
+    """Daily market value: units at the close x that day's GBP close.
+
+    Closes are carried forward over days without one. A held day before the
+    first close is valued at book cost and counted in the returned gap count.
+    Days with nothing held are zero.
+    """
+    idx = qty_daily.index
+    held = qty_daily > 1e-9
+    if closes_gbp is not None and not closes_gbp.empty:
+        c = closes_gbp[~closes_gbp.index.duplicated(keep="last")].sort_index()
+        px = c.reindex(c.index.union(idx)).ffill().reindex(idx)
+    else:
+        px = pd.Series(np.nan, index=idx)
+    value = qty_daily * px
+    gap = held & px.isna()
+    value[gap] = book_daily[gap]
+    value[~held] = 0.0
+    return value.astype(float), int(gap.sum())
+
+
 def compute_position(
     trades: pd.DataFrame,
     latest_price: float | None,
@@ -354,6 +470,7 @@ def compute_position(
     native_latest_price: float | None = None,
     fx_now: float = 1.0,
     mark_date: pd.Timestamp | None = None,
+    closes_gbp: pd.Series | None = None,
 ) -> Position:
     """Run weighted-average-cost over one instrument's full ledger.
 
@@ -365,6 +482,10 @@ def compute_position(
     currency/native_latest_price/fx_now are only used to compute fx_pnl and
     default to values that make it exactly 0.0 - existing callers that don't
     pass them (tests, why_disagree.py) are unaffected.
+
+    closes_gbp: daily GBP closes (date-indexed) for the exposure columns.
+    Without them every held day is valued at book cost, except today, which
+    uses latest_price.
     """
     t = trades.copy()
     # Buys (0) before sells (1) within the same date. See COST METHOD above.
@@ -375,6 +496,7 @@ def compute_position(
     held_since: pd.Timestamp | None = None
     realised_events: list[tuple[pd.Timestamp, float]] = []
     book_points: list[tuple[pd.Timestamp, float]] = []
+    qty_points: list[tuple[pd.Timestamp, float]] = []
 
     for row in t.itertuples():
         if row.qty > 0:
@@ -402,8 +524,8 @@ def compute_position(
         else:
             # Dividend: cash in, position unchanged. Booked to realised rather
             # than netted off book cost, so avg cost keeps meaning what it says
-            # and a long-held income position cannot drive its own book cost -
-            # and therefore its ROCE denominator - negative.
+            # and a long-held income position cannot drive its own book cost
+            # negative. For XIRR it is simply a positive cash flow.
             realised += row.cash_flow
             realised_events.append((row.date, row.cash_flow))
 
@@ -413,6 +535,7 @@ def compute_position(
             held_since = None
 
         book_points.append((row.date, book))
+        qty_points.append((row.date, qty))
 
     # Daily book-cost series. dict() keeps the LAST value per date, which is
     # exactly the end-of-day book cost we want when a date has several trades.
@@ -421,10 +544,7 @@ def compute_position(
     idx = pd.date_range(bp.index.min(), asof, freq="D")
     daily = bp.sort_index().reindex(idx, method="ffill").fillna(0.0)
 
-    capital_days = float(daily.sum())
     days_deployed = int((daily > 0).sum())
-    avg_capital = capital_days / days_deployed if days_deployed else 0.0
-    peak_capital = float(daily.max())
 
     # An open position with no mark has unknown unrealised P&L. Report realised
     # only and flag it, rather than marking the position to zero - which would
@@ -435,6 +555,33 @@ def compute_position(
     else:
         unrealised = 0.0
     total_pnl = realised + unrealised
+
+    # Exposure: daily market value. Today uses the live mark (live FX), the
+    # same figure as the Value column elsewhere, so Peak is never below Cur.
+    qd = pd.Series(dict(qty_points))
+    qd.index = pd.to_datetime(qd.index)
+    qty_daily = qd.sort_index().reindex(idx, method="ffill").fillna(0.0)
+    daily_value, value_gap_days = _exposure(qty_daily, daily, closes_gbp)
+    if qty > 0 and priced and len(daily_value):
+        daily_value.iloc[-1] = qty * latest_price
+    value = (qty * latest_price if qty > 0 and priced
+             else float(daily_value.iloc[-1]) if qty > 0 and len(daily_value)
+             else 0.0)
+    held_value = daily_value[qty_daily > 1e-9]
+    avg_value = float(held_value.mean()) if len(held_value) else 0.0
+    peak_value = float(daily_value.max()) if len(daily_value) else 0.0
+
+    # Money-weighted return: the ledger's dated cash flows, plus today's
+    # value as a final inflow while anything is held. Unknown for an open
+    # position with no mark.
+    flows = t.groupby("date")["cash_flow"].sum()
+    flows.index = pd.to_datetime(flows.index)
+    start_date = pd.Timestamp(flows.index.min()) if len(flows) else None
+    end_date = asof if qty > 0 else (pd.Timestamp(flows.index.max())
+                                     if len(flows) else None)
+    if qty > 0 and priced:
+        flows = flows.add(pd.Series({asof: value}), fill_value=0.0)
+    rate = xirr(flows) if priced else None
 
     # FX P&L: identical walk - dividend branch included, treated exactly the
     # same way as the main walk above (booked to realised, book cost
@@ -493,13 +640,18 @@ def compute_position(
         unrealised=unrealised,
         total_pnl=total_pnl,
         daily_book=daily,
-        capital_days=capital_days,
         days_deployed=days_deployed,
-        avg_capital=avg_capital,
-        peak_capital=peak_capital,
-        roce_total=total_pnl / avg_capital if avg_capital else 0.0,
-        roce_annualised=365 * total_pnl / capital_days if capital_days else 0.0,
         latest_price=float(latest_price) if latest_price is not None else 0.0,
+        daily_value=daily_value,
+        value=value,
+        avg_value=avg_value,
+        peak_value=peak_value,
+        value_gap_days=value_gap_days,
+        flows=flows,
+        xirr=rate,
+        period_return=period_return(rate, start_date, end_date),
+        start_date=start_date,
+        end_date=end_date,
         currency=currency,
         fx_pnl=fx_pnl,
         net_cost_native=net_cost_native,
@@ -549,9 +701,19 @@ def _native_fx_context() -> tuple[dict[str, float], dict[str, float],
     return native_prices, rates, mark_dates
 
 
-def compute_all(asof: pd.Timestamp | None = None) -> list[Position]:
-    """Run the engine over every instrument in the ledger."""
-    trades = load_trades()
+def compute_all(asof: pd.Timestamp | None = None,
+                trades: pd.DataFrame | None = None,
+                closes: "risk_engine.GbpCloses | None" = None) -> list[Position]:
+    """Run the engine over every instrument in the ledger.
+
+    trades and closes (core.risk.load_gbp_closes) can be passed in by a
+    caller that already has them, so the page reads each only once.
+    Sorted by market value today, then by average value for closed ones.
+    """
+    if trades is None:
+        trades = load_trades()
+    if closes is None:
+        closes = risk_engine.load_gbp_closes(trades)
     prices, _approx, _unpriceable = load_latest_prices()
     native_prices, fx_rates_now, mark_dates = _native_fx_context()
     asof = pd.Timestamp(asof or pd.Timestamp.today().normalize())
@@ -575,13 +737,14 @@ def compute_all(asof: pd.Timestamp | None = None) -> list[Position]:
                     native_latest_price=native_prices.get(instrument),
                     fx_now=fx_rates_now.get(currency, 1.0),
                     mark_date=mark_dates.get(instrument),
+                    closes_gbp=risk_engine.closes_series(closes, instrument),
                 )
             )
         except ValueError as exc:
             # A broken ledger for one instrument must not take down the page.
             # Surface it as a row the user can see and fix.
             out.append(_error_position(instrument, name, str(exc)))
-    return sorted(out, key=lambda p: p.capital_days, reverse=True)
+    return sorted(out, key=lambda p: (p.value, p.avg_value), reverse=True)
 
 
 def _error_position(instrument: str, name: str, message: str) -> Position:
@@ -589,25 +752,24 @@ def _error_position(instrument: str, name: str, message: str) -> Position:
     return Position(
         instrument=instrument, name=name, qty=0.0, book_cost=0.0, wac=0.0,
         realised=0.0, unrealised=0.0, total_pnl=0.0,
-        daily_book=pd.Series(dtype=float),
-        capital_days=0.0, days_deployed=0, avg_capital=0.0, peak_capital=0.0,
-        roce_total=0.0, roce_annualised=0.0, latest_price=0.0,
+        daily_book=pd.Series(dtype=float), days_deployed=0, latest_price=0.0,
         priced=False, error=message,
     )
 
 
 @dataclass
 class Basket:
-    daily_book: pd.Series
+    daily_value: pd.Series
+    flows: pd.Series
     total_pnl: float
-    realised: float
-    unrealised: float
-    capital_days: float
+    value: float
     days_deployed: int
-    avg_capital: float
-    peak_capital: float
-    roce_total: float
-    roce_annualised: float
+    avg_value: float
+    peak_value: float
+    xirr: float | None
+    period_return: float | None
+    start_date: pd.Timestamp | None
+    end_date: pd.Timestamp | None
     members: list[Position]
     # Positions left out because they have no mark or a broken ledger. The page
     # should show this count: a silently smaller basket is worse than a warning.
@@ -616,11 +778,12 @@ class Basket:
 
 
 def aggregate(members: list[Position]) -> Basket | None:
-    """Pool the daily series first, then compute once. Never average rates.
+    """Pool the daily values and the cash flows first, then compute once.
+    Never average rates.
 
     Members with no mark (priced=False) or a ledger error are excluded, because
     their total P&L is unknown and folding a partial figure into the basket
-    would understate the rate without saying so.
+    would misstate the return without saying so.
     """
     excluded = [p for p in members if not p.priced or p.error]
     members = [p for p in members if p.priced and not p.error]
@@ -628,28 +791,31 @@ def aggregate(members: list[Position]) -> Basket | None:
         return None
 
     daily = (
-        pd.DataFrame({p.instrument: p.daily_book for p in members})
+        pd.DataFrame({p.instrument: p.daily_value for p in members})
         .fillna(0.0)
         .sum(axis=1)
         .sort_index()
     )
-
-    capital_days = float(daily.sum())
-    days_deployed = int((daily > 0).sum())
-    avg_capital = capital_days / days_deployed if days_deployed else 0.0
-    total_pnl = sum(p.total_pnl for p in members)
+    held = daily[daily > 0]
+    flows = pd.concat([p.flows for p in members]).groupby(level=0).sum().sort_index()
+    starts = [p.start_date for p in members if p.start_date is not None]
+    ends = [p.end_date for p in members if p.end_date is not None]
+    start = min(starts) if starts else None
+    end = max(ends) if ends else None
+    rate = xirr(flows)
 
     return Basket(
-        daily_book=daily,
-        total_pnl=total_pnl,
-        realised=sum(p.realised for p in members),
-        unrealised=sum(p.unrealised for p in members),
-        capital_days=capital_days,
-        days_deployed=days_deployed,
-        avg_capital=avg_capital,
-        peak_capital=float(daily.max()),
-        roce_total=total_pnl / avg_capital if avg_capital else 0.0,
-        roce_annualised=365 * total_pnl / capital_days if capital_days else 0.0,
+        daily_value=daily,
+        flows=flows,
+        total_pnl=sum(p.total_pnl for p in members),
+        value=sum(p.value for p in members),
+        days_deployed=int(len(held)),
+        avg_value=float(held.mean()) if len(held) else 0.0,
+        peak_value=float(daily.max()) if len(daily) else 0.0,
+        xirr=rate,
+        period_return=period_return(rate, start, end),
+        start_date=start,
+        end_date=end,
         members=members,
         excluded=excluded,
         fx_pnl=sum(p.fx_pnl for p in members),
@@ -686,26 +852,27 @@ def validate(members: list[Position], basket: Basket, trades: pd.DataFrame) -> l
         f"largest difference £{worst:,.4f}",
     ))
 
-    # 2. capital-days are additive across instruments
-    summed = sum(p.capital_days for p in priced)
-    diff = abs(summed - basket.capital_days)
+    # 2. market value today is additive across instruments
+    summed = sum(p.value for p in priced)
+    diff = abs(summed - basket.value)
     checks.append((
-        "Capital-days additive",
-        diff < 1.0,
-        f"£{summed:,.0f} vs £{basket.capital_days:,.0f}",
+        "Market value additive",
+        diff < 0.01,
+        f"£{summed:,.0f} vs £{basket.value:,.0f}",
     ))
 
-    # 3. total and annualised tie, and the contribution weights reproduce the rate.
-    # The identity only holds if every member carrying P&L also carries
-    # capital-days; check 5 is what tells you when it does not.
-    weighted = sum(
-        (p.capital_days / basket.capital_days) * p.roce_annualised for p in priced
-    ) if basket.capital_days else 0.0
-    diff3 = abs(weighted - basket.roce_annualised)
+    # 3. each XIRR actually solves its flows: present value at that rate is
+    # zero, to within a millionth of the money that moved.
+    worst_rel = 0.0
+    for flows, rate in [(p.flows, p.xirr) for p in priced] + [(basket.flows, basket.xirr)]:
+        if rate is None:
+            continue
+        scale = float(flows.abs().sum()) or 1.0
+        worst_rel = max(worst_rel, abs(npv(flows, rate)) / scale)
     checks.append((
-        "Contributions reproduce basket rate",
-        diff3 < 1e-9,
-        f"{weighted:.6%} vs {basket.roce_annualised:.6%}",
+        "XIRR solves its cash flows",
+        worst_rel < 1e-6,
+        f"largest residual {worst_rel:.1e} of the money moved",
     ))
 
     # 4. every position made it into the basket
@@ -719,15 +886,15 @@ def validate(members: list[Position], basket: Basket, trades: pd.DataFrame) -> l
         ),
     ))
 
-    # 5. same-day round trips carry P&L but no capital-days, which breaks the
-    # contribution identity in check 3. Name them rather than let check 3 fail
-    # with no explanation.
-    flat = [p for p in priced if p.capital_days == 0 and abs(p.total_pnl) > 0.01]
+    # 5. positions whose return cannot be solved: a same-day round trip
+    # (no time passes) or flows all one sign. Named so a blank XIRR has an
+    # explanation.
+    unsolved = [p for p in priced if p.xirr is None and abs(p.total_pnl) > 0.01]
     checks.append((
-        "No P&L without capital employed",
-        not flat,
-        "none" if not flat else
-        f"{len(flat)} same-day: " + ", ".join(p.instrument for p in flat[:5]),
+        "XIRR found for every position",
+        not unsolved,
+        "all solved" if not unsolved else
+        f"{len(unsolved)} without: " + ", ".join(p.instrument for p in unsolved[:5]),
     ))
 
     # 6. FX P&L. total_pnl == local_return + fx_pnl is not checked here: fx_pnl
@@ -751,7 +918,8 @@ def validate(members: list[Position], basket: Basket, trades: pd.DataFrame) -> l
 def roce_map(asof: pd.Timestamp | None = None) -> dict[str, Position]:
     """{fund_id: Position} for every instrument in the ledger.
 
-    Convenience wrapper for pages that want ROCE alongside their own figures.
+    Convenience wrapper for pages that want XIRR and net cost alongside their
+    own figures.
     Recomputed on every call, deliberately uncached, so a transaction entered
     a moment ago shows up on the next render. See the note in
     pages/pnl_analysis.get_data for why nothing here memoises.

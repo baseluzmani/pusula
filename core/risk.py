@@ -5,7 +5,8 @@ core.risk
 Risk while held: volatility, maximum drawdown, Sharpe and Sortino for each
 position over the days it was actually held, and for a basket of positions.
 Read-only; writes nothing. Nothing here knows about Dash. Consumed by
-pages/pnl_analysis.py alongside core.roce.
+pages/pnl_analysis.py alongside core.roce. Also loads the GBP closes
+that core.roce turns into daily market value (load_gbp_closes).
 
 
 DEFINITIONS
@@ -22,8 +23,8 @@ day's close (quantity > 0 at the end of t-1):
     Sortino  = 365 * mean(r - rf) / (sqrt(365) * sqrt(mean(min(r - rf, 0)^2)))
     Max DD   = worst fall from a running peak of prod(1 + r), starting from 1
 
-Calendar days and 365, not trading days and 252, to match how ROCE counts
-capital-days, and so Bitcoin, priced seven days a week, can share a basket
+Calendar days and 365, not trading days and 252, to match the day counts
+on the rest of the page (Days held, XIRR), and so Bitcoin, priced seven days a week, can share a basket
 with shares. Vol comes out within about 2% of the trading-day figure.
 
 Time-weighted: a day's return does not depend on how much was held, only on
@@ -291,36 +292,37 @@ def _risk_free(start: pd.Timestamp, asof: pd.Timestamp) -> tuple[pd.Series, str]
     return s / 100.0 / DAYS, RISK_FREE
 
 
-def compute_risk(trades: pd.DataFrame, asof: pd.Timestamp | None = None) -> RiskBook:
-    """Risk while held for every instrument in `trades` (core.roce.load_trades).
+GbpCloses = dict[str, tuple[np.ndarray, np.ndarray]]
+
+
+def load_gbp_closes(trades: pd.DataFrame) -> GbpCloses:
+    """GBP closes for every instrument in `trades` (core.roce.load_trades),
+    over its holding window: {fund_id: (days as datetime64[D], GBP closes)}.
+    Shared by compute_risk and core.roce's exposure, so the prices are read
+    once per page render.
 
     GBP closes come from core.finance.to_gbp, the same conversion the marks
     on every other tab use, applied with each day's FX. to_gbp is linear in
     price, so it is evaluated once per date for each unit/currency pair and
     the factor multiplied in, rather than once per price row.
     """
-    asof = pd.Timestamp(asof or pd.Timestamp.today()).normalize()
     if trades.empty:
-        return RiskBook({}, pd.Series(dtype=float), "zero")
-
-    start = pd.Timestamp(trades["date"].min())
-    rf, rf_source = _risk_free(start, asof)
-    rf_arr = rf.to_numpy(dtype=float)
-    rf_start = _day(start)
-    asof_d = _day(asof)
+        return {}
+    start = _day(pd.Timestamp(trades["date"].min()))
+    wanted = set(trades["instrument"])
 
     instruments = repo.instruments()
     prices = db.query(WINDOWED_PRICES_SQL)
-    closes: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    raw_closes: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     all_dates = np.empty(0, dtype="datetime64[D]")
     if not prices.empty:
         for fid, g in prices.groupby("fund_id", sort=False):
-            closes[fid] = (_days(g["date"]), g["close"].to_numpy(dtype=float))
+            raw_closes[fid] = (_days(g["date"]), g["close"].to_numpy(dtype=float))
         all_dates = np.unique(_days(prices["date"]))
 
     fx_ids = sorted({k for k in instruments if k.startswith("YF:GBP") and k.endswith("=X")}
                     | {"YF:GBPUSD=X", "YF:GBPTRY=X"})
-    since = str(rf_start - LEAD_DAYS * ONE_DAY)
+    since = str(start - LEAD_DAYS * ONE_DAY)
     records = _fx_records(fx_ids, since, all_dates) if all_dates.size else []
     factors: dict[tuple, np.ndarray] = {}
 
@@ -333,6 +335,44 @@ def compute_risk(trades: pd.DataFrame, asof: pd.Timestamp | None = None) -> Risk
                                     dtype=float)
         return factors[key]
 
+    out: GbpCloses = {}
+    for fid, (pdays, raw) in raw_closes.items():
+        if fid not in wanted:
+            continue
+        inst = instruments.get(fid, {})
+        f = factor(inst.get("price_unit", "pound"), inst.get("currency", "GBP"))
+        px = raw * f[np.searchsorted(all_dates, pdays)]
+        keep = ~np.isnan(px)
+        out[fid] = (pdays[keep], px[keep])
+    return out
+
+
+def closes_series(closes: GbpCloses, fund_id: str) -> pd.Series:
+    """One instrument's GBP closes as a date-indexed Series (empty if none)."""
+    if fund_id not in closes:
+        return pd.Series(dtype=float)
+    days, px = closes[fund_id]
+    return pd.Series(px, index=pd.DatetimeIndex(days.astype("datetime64[ns]")))
+
+
+def compute_risk(trades: pd.DataFrame, asof: pd.Timestamp | None = None,
+                 closes: GbpCloses | None = None) -> RiskBook:
+    """Risk while held for every instrument in `trades` (core.roce.load_trades).
+
+    closes: GBP closes from load_gbp_closes; read here when not passed.
+    """
+    asof = pd.Timestamp(asof or pd.Timestamp.today()).normalize()
+    if trades.empty:
+        return RiskBook({}, pd.Series(dtype=float), "zero")
+
+    start = pd.Timestamp(trades["date"].min())
+    rf, rf_source = _risk_free(start, asof)
+    rf_arr = rf.to_numpy(dtype=float)
+    rf_start = _day(start)
+    asof_d = _day(asof)
+    if closes is None:
+        closes = load_gbp_closes(trades)
+
     out: dict[str, Risk] = {}
     for fid, grp in trades.groupby("instrument", sort=False):
         by_day = grp.groupby("date")["qty"].sum().cumsum()
@@ -341,12 +381,7 @@ def compute_risk(trades: pd.DataFrame, asof: pd.Timestamp | None = None) -> Risk
         trade_days = by_day.index.values.astype("datetime64[D]")
 
         if fid in closes:
-            pdays, raw = closes[fid]
-            inst = instruments.get(fid, {})
-            f = factor(inst.get("price_unit", "pound"), inst.get("currency", "GBP"))
-            px = raw * f[np.searchsorted(all_dates, pdays)]
-            keep = ~np.isnan(px)
-            pdays, px = pdays[keep], px[keep]
+            pdays, px = closes[fid]
         else:
             pdays, px = np.empty(0, dtype="datetime64[D]"), np.empty(0)
 

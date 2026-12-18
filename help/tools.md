@@ -10,7 +10,7 @@ Tick what to include and press Build brief. Summary and Holdings are ticked to s
 
 ### Build a brief {#build}
 
-Summary: investments, cash, property and net worth, the latest day move, and the change since past snapshots (including money added or taken out). Holdings: every holding with its weight, value, latest day move, 1-month and year-to-date return and unrealised P&L. Allocation: by asset type and by account. Recent transactions: the last 30 days. Market context: main indices, VIX, Fear & Greed, US and UK 10-year yields, the pound, the dollar, gold and oil.
+Summary: investments, cash, property and net worth, the latest day move, and the change since past snapshots (including money added or taken out). Holdings: every holding with its weight, value, latest day move, 1-month and year-to-date return, P&L and XIRR. Allocation: by asset type and by account. Recent transactions: the last 30 days. Market context: main indices, VIX, Fear & Greed, US and UK 10-year yields, the pound, the dollar, gold and oil.
 
 ### Brief {#text}
 
