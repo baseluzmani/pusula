@@ -11,6 +11,12 @@ Rendered as a tab inside pages/etf.py, which calls render(). Not a
 registered page. No SQL: data comes from core/repo/fundest.py, arithmetic
 from core/fundest.py.
 
+A fund with index slices (country weights from its factsheet, each priced
+with a live Yahoo index) is estimated from them: the index method. Its
+holdings are still shown, with a "Rest of fund" line so they add up to the
+index estimate, and the old holdings-scaled backtest error is kept beside
+the index one for comparison.
+
 What is estimated is listed in etf_est_targets (seeded with SEMI, every
 COMPOSITE:HSBC_* composite and the UC14 / AIGA futures baskets), edited on
 Data -> ETF targets. Holdings without a Yahoo instrument are reported as not
@@ -38,6 +44,7 @@ from ui.layout import card, placeholder
 PREFIX = "est-"
 LONDON = ZoneInfo("Europe/London")
 WINDOW_DAYS = 150           # calendar days of prices read, ~100 trading days
+STALE_WEIGHTS_DAYS = 100    # index weights older than this get a re-pin note
 
 _RET = Format(precision=2, scheme=Scheme.fixed, sign=Sign.positive,
               symbol=Symbol.yes, symbol_suffix="%", nully="—")
@@ -66,6 +73,23 @@ SUMMARY_COLS = [
     {"name": "Error next", "id": "mae_next", "type": "numeric",
      "format": _PP},
     {"name": "Days", "id": "days", "type": "numeric", "format": _INT},
+    {"name": "Error holdings", "id": "mae_hold", "type": "numeric",
+     "format": _PP},
+]
+
+SLICE_COLS = [
+    {"name": "Slice", "id": "name"},
+    {"name": "Index", "id": "symbol"},
+    {"name": "Ccy", "id": "currency"},
+    {"name": "Weight", "id": "weight_pct", "type": "numeric", "format": _WT},
+    {"name": "Local", "id": "local", "type": "numeric", "format": _RET},
+    {"name": "FX", "id": "fx", "type": "numeric", "format": _RET},
+    {"name": "GBP", "id": "gbp", "type": "numeric", "format": _RET},
+    {"name": "Contribution", "id": "contribution", "type": "numeric",
+     "format": Format(precision=3, scheme=Scheme.fixed, sign=Sign.positive,
+                      symbol=Symbol.yes, symbol_suffix="pp",
+                      nully="—")},
+    {"name": "Status", "id": "status"},
 ]
 
 DETAIL_COLS = [
@@ -132,15 +156,17 @@ def render():
                                      display_format="DD MMM YYYY"),
             ], style={"marginRight": "16px"}),
             html.Div(
-                "Estimate = holdings x latest Yahoo prices, converted to GBP. "
-                "Listed = weight of the holdings on file (top 10 for FT "
-                "funds); Priced = the part with a Yahoo price, scaled up to "
-                "the whole fund; Traded = the part with a price for the "
-                "date. Booked = whether the fund's own price has tracked the "
+                "Method index: the fund's country weights x live Yahoo "
+                "index values, in GBP - the holdings only explain the day. "
+                "Otherwise holdings x latest Yahoo prices, scaled up to the "
+                "whole fund. Listed / Priced = the holdings on file and the "
+                "part with a price; Traded = the part of the index (or the "
+                "holdings) with a price for the date. Booked = whether the fund's own price has tracked the "
                 "estimate on the same day or the next (today's weights over "
                 f"the last {fe.BACKTEST_DAYS} trading days); Actual = the "
                 "fund's move for the date, on that day. Error = mean "
-                "absolute difference.",
+                "absolute difference; Error holdings = the same for the "
+                "holdings-only estimate, for comparison.",
                 style={"fontSize": "11.5px", "color": theme.SLATE,
                        "maxWidth": "880px"}),
         ], style={"display": "flex", "alignItems": "flex-end",
@@ -163,12 +189,16 @@ def _compute(row: dict, as_of: str) -> dict:
     """Everything the page shows for one target. Plain types, so the result
     can sit in a dcc.Store."""
     hold, hdate = repo.constituents(row, as_of)
+    slices = repo.index_slices(row)
     residual = row.get("residual_fund_id") or None
     actual_id = row.get("actual_fund_id") or None
     hedged = bool(row.get("hedged"))
+    use_index = not slices.empty
 
     ids = set(hold["fund_id"].dropna()) if not hold.empty else set()
-    meta = repo.instrument_meta(list(ids | {residual, actual_id}))
+    sids = ({f for f in slices["fund_id"] if f != fe.CASH_ID}
+            if use_index else set())
+    meta = repo.instrument_meta(list(ids | sids | {residual, actual_id}))
     cur = {r.fund_id: (r.currency or "GBP") for r in meta.itertuples()}
     unit = {r.fund_id: r.price_unit for r in meta.itertuples()}
     known = set(meta["fund_id"]) if not meta.empty else set()
@@ -176,20 +206,51 @@ def _compute(row: dict, as_of: str) -> dict:
 
     when = pd.Timestamp(as_of)
     since = (when - timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%d")
-    closes = repo.closes(list(ids | crosses | {residual, actual_id}), since)
+    closes = repo.closes(list(ids | sids | crosses | {residual, actual_id}),
+                         since)
     upto = (when + timedelta(days=7)).strftime("%Y-%m-%d")
     closes = closes[closes["date"] <= upto]
+    upto_date = closes[closes["date"] <= as_of]
 
-    summary, detail = fe.estimate(hold, closes[closes["date"] <= as_of], cur,
-                                  known, as_of, residual, hedged)
     actual = fe.actual_returns(closes, actual_id, cur.get(actual_id),
                                unit.get(actual_id), hedged)
-    bt = fe.backtest(hold, closes, cur, known, actual, residual, hedged,
-                     days=10_000)
-    if not bt.empty:
-        bt = (bt[pd.to_datetime(bt["date"]) <= when]
-              .tail(fe.BACKTEST_DAYS).reset_index(drop=True))
-    fit = fe.fit(bt)
+
+    def _window(bt):
+        if bt.empty:
+            return bt
+        return (bt[pd.to_datetime(bt["date"]) <= when]
+                .tail(fe.BACKTEST_DAYS).reset_index(drop=True))
+
+    # Holdings-only: the estimate for funds without slices, and the
+    # comparison figure for the ones with them.
+    h_summary, h_detail = fe.estimate(hold, upto_date, cur, known, as_of,
+                                      None if use_index else residual,
+                                      hedged)
+    h_bt = _window(fe.backtest(hold, closes, cur, known, actual,
+                               None if use_index else residual, hedged,
+                               days=10_000))
+    h_fit = fe.fit(h_bt)
+
+    slice_rows, as_of_weights = [], None
+    if use_index:
+        summary, s_detail = fe.index_estimate(slices, upto_date, cur, known,
+                                              as_of, hedged)
+        detail = fe.explain(h_detail, summary["headline"], hedged)
+        bt = _window(fe.index_backtest(slices, closes, cur, known, actual,
+                                       hedged, days=10_000))
+        fit = fe.fit(bt)
+        slice_rows = s_detail.to_dict("records")
+        stamps = [a for a in slices.get("as_of", []) if isinstance(a, str)]
+        as_of_weights = max(stamps) if stamps else None
+        # Listed / Priced describe the holdings; Traded the index slices.
+        summary["listed_weight"] = h_summary["listed_weight"]
+        summary["priced_weight_hold"] = h_summary["priced_weight"]
+        summary["hold_total"] = h_summary["total"]
+        summary["traded_share"] = (
+            summary["moved_weight"] * 100 / summary["index_weight"]
+            if summary.get("index_weight") else None)
+    else:
+        summary, detail, bt, fit = h_summary, h_detail, h_bt, h_fit
 
     # The fund's move for this date, on the day it is booked: the same day,
     # or the next one for a fund struck the morning after.
@@ -203,7 +264,9 @@ def _compute(row: dict, as_of: str) -> dict:
         "holdings_date": hdate or ("basket" if row["kind"] == "basket"
                                    else "—"),
         "summary": summary, "fit": fit, "actual_today": actual_today,
+        "fit_hold": h_fit if use_index else None,
         "detail": detail.to_dict("records"),
+        "slices": slice_rows, "weights_as_of": as_of_weights,
         "backtest": ([] if bt.empty else
                      bt.assign(date=pd.to_datetime(bt["date"])
                                .dt.strftime("%Y-%m-%d"))
@@ -215,8 +278,32 @@ def _pct(x):
     return None if x is None or pd.isna(x) else round(float(x) * 100, 4)
 
 
+def _best_mae(f):
+    if not f or not f.get("best"):
+        return None
+    return _pct(f[f["best"]]["mae"])
+
+
 def _summary_row(r: dict) -> dict:
     s, f = r["summary"], r["fit"]
+    if s.get("method") == "index":
+        return {
+            "target": r["target"], "label": r["label"],
+            "holdings_date": r["holdings_date"],
+            "listed": s["listed_weight"] if s.get("hold_total") else None,
+            "priced": (s.get("priced_weight_hold") if s.get("hold_total")
+                       else None),
+            "traded": s.get("traded_share"),
+            "method": "index",
+            "local": _pct(s["local"]), "fx": _pct(s["fx"]),
+            "estimate": _pct(s["headline"]),
+            "actual": _pct(r["actual_today"]),
+            "best": FIT_LABEL.get(f.get("best")),
+            "mae_same": _pct(f["same"]["mae"]),
+            "mae_next": _pct(f["next"]["mae"]),
+            "days": max(f["same"]["n"], f["next"]["n"]) or None,
+            "mae_hold": _best_mae(r.get("fit_hold")),
+        }
     return {
         "target": r["target"], "label": r["label"],
         "holdings_date": r["holdings_date"],
@@ -286,13 +373,18 @@ def _detail(target, store):
         return None
     r = store[target]
     detail = pd.DataFrame(r["detail"])
+    index_card = _index_card(r) if r.get("slices") else None
     if detail.empty:
+        if index_card:
+            return html.Div([index_card, card(
+                "Estimate against the fund's own price", _chart(r),
+                help_key="etf.day-estimate.chart")])
         return card(r["label"], placeholder(
             "No holdings for this fund. Check Fund compare and the "
             "instrument's holdings_id."))
 
     missing = detail[~detail["status"].isin(
-        [fe.STATUS_PRICED, fe.STATUS_NO_MOVE, "proxy"])]
+        [fe.STATUS_PRICED, fe.STATUS_NO_MOVE, "proxy", fe.STATUS_REST])]
     rows = detail.assign(
         symbol=detail["fund_id"].fillna("").str.replace("YF:", "",
                                                         regex=False),
@@ -308,7 +400,10 @@ def _detail(target, store):
         + [{"if": {"filter_query": f'{{status}} = "{s}"'},
             "color": theme.NEUTRAL}
            for s in (fe.STATUS_MISSING, fe.STATUS_UNMAPPED,
-                     fe.STATUS_NO_PRICES)],
+                     fe.STATUS_NO_PRICES)]
+        + [{"if": {"filter_query": f'{{status}} = "{fe.STATUS_REST}"'},
+            "fontStyle": "italic",
+            "borderTop": f"1px solid {theme.LINE}"}],
         style_table={"maxHeight": "560px", "overflowY": "auto",
                      "overflowX": "auto"},
         **{k: v for k, v in _TABLE.items() if k != "style_table"},
@@ -328,17 +423,70 @@ def _detail(target, store):
         }
         parts = [f"{count[k]} {text}" for k, text in fixes.items()
                  if count.get(k)]
+        where = (" - counted in the rest of the fund" if index_card
+                 else "")
         note = html.Div(
             f"Not priced: {len(missing)} holding(s), {w:.1f}% of the fund "
-            f"({'; '.join(parts)}).",
+            f"({'; '.join(parts)}){where}.",
             style={"fontSize": "11.5px", "color": theme.NEEDLE,
                    "marginBottom": "8px"})
 
+    explain_note = None
+    if index_card:
+        explain_note = html.Div(
+            "The holdings explain the index estimate above and do not "
+            "change it: Rest of fund is whatever the index move leaves "
+            "after them.",
+            style={"fontSize": "11.5px", "color": theme.SLATE,
+                   "marginBottom": "8px"})
     return html.Div([
-        card(f"{r['label']} - holdings", note, table,
+        index_card,
+        card(f"{r['label']} - holdings", explain_note, note, table,
              help_key="etf.day-estimate.holdings"),
         card("Estimate against the fund's own price", _chart(r), help_key="etf.day-estimate.chart"),
     ])
+
+
+def _index_card(r: dict):
+    """The slices behind an index-method estimate: country weight, live
+    index, move in GBP, contribution."""
+    d = pd.DataFrame(r["slices"])
+    rows = d.assign(
+        symbol=d["fund_id"].fillna("").str.replace("YF:", "", regex=False),
+        local=d["local"] * 100, fx=d["fx"] * 100, gbp=d["gbp"] * 100,
+        contribution=d["contribution"] * 100,
+    ).replace({np.nan: None})
+    table = dash_table.DataTable(
+        columns=SLICE_COLS, data=rows.to_dict("records"),
+        sort_action="native", page_action="none",
+        style_cell_conditional=_numeric_cells(SLICE_COLS),
+        style_data_conditional=_signed("local", "fx", "gbp", "contribution")
+        + [{"if": {"filter_query": f'{{status}} = "{s}"'},
+            "color": theme.NEUTRAL}
+           for s in (fe.STATUS_MISSING, fe.STATUS_NO_PRICES)],
+        **_TABLE,
+    )
+    total = r["summary"].get("index_weight") or 0
+    parts = [f"Country weights as at {r.get('weights_as_of') or '—'}"]
+    if total and abs(total - 100) > 0.05:
+        parts.append(f"they add up to {total:.2f}%, so each slice is "
+                     "scaled to the whole fund")
+    gone = d[d["status"].isin([fe.STATUS_MISSING, fe.STATUS_NO_PRICES])]
+    if not gone.empty:
+        parts.append(f"{len(gone)} index(es) without prices left out - Data "
+                     "> ETF targets > Add missing instruments")
+    style = {"fontSize": "11.5px", "color": theme.SLATE,
+             "marginBottom": "8px"}
+    stamp = r.get("weights_as_of")
+    if stamp:
+        age = (pd.Timestamp(_today()) - pd.Timestamp(stamp)).days
+        if age > STALE_WEIGHTS_DAYS:
+            parts.append(f"{age} days old - re-pin from the latest "
+                         "factsheet in Data > ETF targets")
+            style["color"] = theme.NEEDLE
+    return card(f"{r['label']} - index (the estimate)",
+                html.Div("; ".join(parts) + ".", style=style), table,
+                help_key="etf.day-estimate.index")
 
 
 def _chart(r: dict):

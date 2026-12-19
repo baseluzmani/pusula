@@ -100,7 +100,7 @@ Terms: day-estimate
 
 ### ETF targets table {#table}
 
-Add a fund, edit its label and settings, or click one to see its holdings. "Add missing instruments" sets up and loads prices for holdings that are not tracked yet. Delete removes the fund from the list.
+Add a fund, edit its label and settings, or click one to see its holdings. "Add missing instruments" sets up and loads prices for holdings and indices that are not tracked yet. Delete removes the fund from the list. A fund's index weights (country, Yahoo index, weight, factsheet date) are edited under its holdings; CASH is a slice that does not move.
 
 ### Holdings {#holdings}
 

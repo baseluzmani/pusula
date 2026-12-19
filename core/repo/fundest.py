@@ -22,9 +22,15 @@ comes back with the default weights).
         hedged            1 = judge the fund before FX (a GBP-hedged class)
         sort_order, active
 
-    etf_est_basket    target, fund_id, weight (percent)
+    etf_est_basket    target, fund_id, weight (percent), label, as_of
         Components of a 'basket' target: a swap-based commodity ETF/ETC with
         no holdings, estimated from Yahoo front-month futures.
+        For a 'holdings' target the same rows are its index slices: the
+        country / region split from the fund's factsheet, each priced with a
+        live Yahoo index (fund_id CASH = a cash slice that does not move).
+        A holdings target with slices is estimated from them (the index
+        method); its holdings only explain the day. INDEX_SEEDS fills them
+        once for a target that has none.
           UC14  UBS CMCI Composite, approximate sector weights
           AIGA  WisdomTree Agriculture = Bloomberg Agriculture Subindex,
                 WisdomTree's published benchmark weights
@@ -72,6 +78,49 @@ BASKETS = {
                     "YF:AIGA.L", 91, AIGA_BASKET),
 }
 
+# Index slices for the HSBC pension funds: country / region weights from the
+# WTW factsheets as at 30 Sep 2026, each priced with a live Yahoo index.
+# Slices a factsheet lists as "Other" are left out, so the rest share their
+# weight. Re-pin from each quarter's factsheets (Data -> ETF targets).
+#   EM: the factsheet gives regions only. Asia is split by MSCI EM's own
+#   country weights (31 Aug 2026: Taiwan 27.44, Korea 20.84, China 20.62,
+#   India 11.25), Latin America 2/3 Brazil, 1/3 Mexico, emerging Europe by
+#   MSCI EM's Poland / Greece / Turkey weights.
+#   Japan: 1306.T is the TOPIX ETF in Tokyo - TOPIX is cap-weighted like
+#   FTSE Japan and trades live; ^N225 is price-weighted.
+#   Sharia: SPUS tracks the S&P 500 Shariah (industry exclusions) live.
+INDEX_AS_OF = "2026-09-30"
+INDEX_SEEDS = {
+    "COMPOSITE:HSBC_ASIA_PAC": [
+        ("Korea", "YF:^KS11", 51.91), ("Australia", "YF:^AXJO", 30.49),
+        ("Hong Kong", "YF:^HSI", 9.18), ("Singapore", "YF:^STI", 7.47),
+        ("New Zealand", "YF:^NZ50", 0.95)],
+    "COMPOSITE:HSBC_JAPAN": [
+        ("Japan (TOPIX)", "YF:1306.T", 100.0)],
+    "COMPOSITE:HSBC_EM": [
+        ("Taiwan", "YF:^TWII", 26.26), ("Korea", "YF:^KS11", 19.95),
+        ("China", "YF:^HSI", 19.74), ("India", "YF:^NSEI", 10.77),
+        ("Brazil", "YF:^BVSP", 8.26), ("Mexico", "YF:^MXX", 4.13),
+        ("Poland", "YF:WIG20.WA", 2.73), ("Greece", "YF:GD.AT", 1.49),
+        ("Turkey", "YF:XU100.IS", 0.99),
+        ("South Africa", "YF:^J203.JO", 3.50),
+        ("Saudi Arabia", "YF:^TASI.SR", 1.00), ("Cash", "CASH", 1.19)],
+    "COMPOSITE:HSBC_SHARIA": [
+        ("North America (S&P 500 Shariah)", "YF:SPUS", 78.27),
+        ("Asia Pacific ex Japan", "YF:^TWII", 6.39),
+        ("Europe ex UK", "YF:^STOXX50E", 5.71),
+        ("Japan (TOPIX)", "YF:1306.T", 3.68), ("UK", "YF:^FTSE", 2.20),
+        ("Cash", "CASH", 0.58)],
+    "COMPOSITE:HSBC_EUROPE": [
+        ("France", "YF:^FCHI", 18.49), ("Switzerland", "YF:^SSMI", 18.31),
+        ("Germany", "YF:^GDAXI", 17.18), ("Netherlands", "YF:^AEX", 11.24),
+        ("Spain", "YF:^IBEX", 8.13), ("Italy", "YF:FTSEMIB.MI", 6.96),
+        ("Sweden", "YF:^OMX", 6.60), ("Denmark", "YF:^OMXC25", 3.10),
+        ("Finland", "YF:^OMXH25", 2.35)],
+    "COMPOSITE:HSBC_UK_PASSIVE": [("UK (FTSE All-Share)", "YF:^FTAS", 100.0)],
+    "COMPOSITE:HSBC_UK_ACTIVE": [("UK (FTSE All-Share)", "YF:^FTAS", 100.0)],
+}
+
 # Names for new futures rows. Yahoo's own carry the contract month
 # ("Corn Futures,Dec-2026"), which is stale after the first roll.
 FUTURE_NAMES = {
@@ -107,6 +156,7 @@ CREATE TABLE IF NOT EXISTS etf_est_basket (
 """
 
 _ready = False
+CASH = "CASH"
 
 
 def ensure_tables() -> None:
@@ -122,8 +172,34 @@ def ensure_tables() -> None:
             "SELECT COUNT(*) FROM etf_est_targets").fetchone()[0] == 0
         if empty:
             _seed(conn)
+        _migrate(conn)
         _add_missing_baskets(conn)
+        _add_missing_index(conn)
     _ready = True
+
+
+def _migrate(conn) -> None:
+    """label and as_of on etf_est_basket (added with the index method)."""
+    have = {r[1] for r in conn.execute("PRAGMA table_info(etf_est_basket)")}
+    for col in ("label", "as_of"):
+        if col not in have:
+            conn.execute(f"ALTER TABLE etf_est_basket ADD COLUMN {col} TEXT")
+
+
+def _add_missing_index(conn) -> None:
+    """INDEX_SEEDS for each holdings target that exists and has no slices.
+    Slices already there (edited by hand) are never touched."""
+    have = {r[0] for r in conn.execute(
+        "SELECT target FROM etf_est_targets WHERE kind = 'holdings'")}
+    filled = {r[0] for r in conn.execute(
+        "SELECT DISTINCT target FROM etf_est_basket")}
+    for key, parts in INDEX_SEEDS.items():
+        if key not in have or key in filled:
+            continue
+        conn.executemany(
+            "INSERT INTO etf_est_basket (target, fund_id, weight, label, "
+            "as_of) VALUES (?, ?, ?, ?, ?)",
+            [(key, f, w, lbl, INDEX_AS_OF) for lbl, f, w in parts])
 
 
 def _seed(conn) -> None:
@@ -179,9 +255,20 @@ def target(key: str) -> dict | None:
 
 
 def basket(key: str) -> pd.DataFrame:
+    """A basket's futures, or a holdings target's index slices: fund_id,
+    weight, label, as_of - largest first."""
     ensure_tables()
-    return db.query("SELECT fund_id, weight FROM etf_est_basket "
-                    "WHERE target = ? ORDER BY weight DESC", (key,))
+    return db.query("SELECT fund_id, weight, label, as_of "
+                    "FROM etf_est_basket WHERE target = ? "
+                    "ORDER BY weight DESC", (key,))
+
+
+def index_slices(row: dict) -> pd.DataFrame:
+    """The index slices of a holdings target (empty for a basket target or
+    one estimated from its holdings)."""
+    if not row or row.get("kind") == "basket":
+        return pd.DataFrame(columns=["fund_id", "weight", "label", "as_of"])
+    return basket(row["target"])
 
 
 def constituents(row: dict, as_of: str | None = None
@@ -197,7 +284,7 @@ def constituents(row: dict, as_of: str | None = None
     """
     cols = ["name", "fund_id", "weight_pct", "ticker"]
     if row["kind"] == "basket":
-        b = basket(row["target"])
+        b = basket(row["target"])[["fund_id", "weight"]]
         if b.empty:
             return pd.DataFrame(columns=cols), None
         names = instrument_meta(b["fund_id"].tolist())
@@ -502,6 +589,8 @@ def add_target(selection: str, label: str | None = None,
     if kind == "basket":
         return True, (f"Added {key}. Add its futures and weights below, then "
                       "Save weights."), key
+    with db.get_conn() as conn:
+        _add_missing_index(conn)
     hold, _ = constituents(target(key))
     return True, (f"Added {label}: {len(hold)} holdings on file."
                   if not hold.empty else
@@ -538,14 +627,19 @@ def delete_target(key: str) -> tuple[bool, str]:
                   "kept.")
 
 
-def save_basket(key: str, rows: list[dict]) -> tuple[int, str]:
-    """Replace a basket's components with ``rows`` (fund_id, weight). Symbols
-    are stored YF:-prefixed; blank rows and weights <= 0 are dropped.
-    Returns (rows written, message)."""
+def save_basket(key: str, rows: list[dict], as_of: str | None = None
+                ) -> tuple[int, str]:
+    """Replace a basket's components, or a holdings target's index slices,
+    with ``rows`` (fund_id, weight, optional label). Symbols are stored
+    YF:-prefixed, except CASH; blank rows and weights <= 0 are dropped.
+    ``as_of`` dates the weights (the factsheet date). Returns (rows
+    written, message)."""
     ensure_tables()
     clean, seen = [], set()
+    stamp = _text(as_of)
     for r in rows or []:
-        fid = yahoo_fund_id(r.get("fund_id"))
+        raw = _text(r.get("fund_id"))
+        fid = CASH if raw and raw.upper() == CASH else yahoo_fund_id(raw)
         try:
             w = float(r.get("weight"))
         except (TypeError, ValueError):
@@ -553,13 +647,14 @@ def save_basket(key: str, rows: list[dict]) -> tuple[int, str]:
         if not fid or w <= 0 or fid in seen:
             continue
         seen.add(fid)
-        clean.append((key, fid, w))
+        clean.append((key, fid, w, _text(r.get("label")), stamp))
     with db.get_conn() as conn:
         conn.execute("DELETE FROM etf_est_basket WHERE target = ?", (key,))
         conn.executemany("INSERT INTO etf_est_basket (target, fund_id, "
-                         "weight) VALUES (?, ?, ?)", clean)
-    total = sum(w for _, _, w in clean)
-    return len(clean), f"Saved {len(clean)} components, weights sum to " \
+                         "weight, label, as_of) VALUES (?, ?, ?, ?, ?)",
+                         clean)
+    total = sum(c[2] for c in clean)
+    return len(clean), f"Saved {len(clean)} rows, weights sum to " \
                        f"{total:.2f}%."
 
 

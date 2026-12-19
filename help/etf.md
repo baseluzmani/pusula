@@ -76,19 +76,23 @@ Each side lists what that fund holds on the chosen date, or the nearest earlier 
 
 ## Day estimate
 
-An estimate of today's move for funds that price late, such as the pension funds, worked out from what they hold and the latest prices. A backtest shows how far to trust it.
+An estimate of today's move for funds that price late, such as the pension funds. Pension funds are estimated from live index values, weighted by the countries on their factsheet; other funds from what they hold and the latest prices. A backtest shows how far to trust it.
 
 Funds are added and removed in Data → ETF targets.
 
-Terms: day-estimate, estimate-error, booked-day, priced-share
+Terms: day-estimate, index-method, estimate-error, booked-day, priced-share
 
 ### Indicative moves {#moves}
 
 One row per fund: how much of it could be priced, the estimated move before and after currency effects, the fund's own move once it is known, and how close past estimates were.
 
+### Index {#index}
+
+For a fund estimated from indices: each country or region on its factsheet, the live index that prices it, its move in pounds and what it adds. These add up to the estimate. Re-pin the weights from each quarter's factsheet.
+
 ### Fund holdings {#holdings}
 
-The holdings behind the selected fund's estimate: each one's weight, its move in its own currency, the currency effect, and what it added to the estimate. Lines without a price are marked.
+The holdings behind the selected fund's estimate: each one's weight, its move in its own currency, the currency effect, and what it added to the estimate. Lines without a price are marked. For a fund estimated from indices the holdings only explain the day, and Rest of fund is whatever the index move leaves after them.
 
 ### Estimate against the fund's own price {#chart}
 

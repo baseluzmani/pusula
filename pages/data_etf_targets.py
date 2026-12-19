@@ -21,7 +21,10 @@ Three parts:
                     start-up). "Add missing instruments" runs add_constituents
                     for that fund in the background (backup, Yahoo check,
                     insert, then Yahoo history for the new rows) and shows
-                    its log here. For a basket, its futures and weights.
+                    its log here. For a basket, its futures and weights;
+                    for a holdings fund, its index weights (country, live
+                    Yahoo index, weight, factsheet date) - a fund with index
+                    weights is estimated from them on the Day estimate.
 
 The target key and kind are never edited: the key is what the Day estimate
 and the Markets universe store. Hide a fund with Active = 0.
@@ -70,7 +73,9 @@ HOLDING_COLS = [
 ]
 
 BASKET_COLS = [
-    {"name": "Yahoo symbol (e.g. ZS=F)", "id": "fund_id", "editable": True},
+    {"name": "Label", "id": "label", "editable": True},
+    {"name": "Yahoo symbol (e.g. ZS=F, ^KS11, CASH)", "id": "fund_id",
+     "editable": True},
     {"name": "Weight %", "id": "weight", "editable": True,
      "type": "numeric"},
 ]
@@ -223,8 +228,11 @@ def render():
                 # Basket weights (baskets only)
                 html.Div(id="etft-basket-wrap", style={"display": "none"},
                          children=[
-                    html.Div("Futures and weights", style={
+                    html.Div(id="etft-basket-title", style={
                         **theme.CARD_TITLE, "marginTop": "10px"}),
+                    html.Div(id="etft-basket-hint", style={
+                        "fontSize": "11.5px", "color": theme.SLATE,
+                        "marginBottom": "6px"}),
                     dash_table.DataTable(
                         id="etft-basket", columns=BASKET_COLS, data=[],
                         editable=True, row_deletable=True,
@@ -234,6 +242,11 @@ def render():
                              "textAlign": "right"}],
                         **_TABLE),
                     html.Div([
+                        html.Label("Weights as at", style={
+                            "fontSize": "12px", "color": theme.SLATE}),
+                        dcc.Input(id="etft-basket-asof", type="text",
+                                  placeholder="YYYY-MM-DD",
+                                  style={**_INPUT, "width": "125px"}),
                         _button("+ Row", "etft-basket-row"),
                         _button("Save weights", "etft-basket-save",
                                 primary=True),
@@ -425,15 +438,20 @@ def _select(selected, rows, current):
     Output("etft-holdings", "data"),
     Output("etft-basket-wrap", "style"),
     Output("etft-basket", "data"),
+    Output("etft-basket-title", "children"),
+    Output("etft-basket-hint", "children"),
+    Output("etft-basket-asof", "value"),
     Input("etft-key", "data"),
     Input("etft-refresh", "data"),
 )
 def _detail(key, _refresh):
+    hidden = ({"display": "none"}, None, [], {"display": "none"}, [], None,
+              None, None)
     if not key:
-        return {"display": "none"}, None, [], {"display": "none"}, []
+        return hidden
     row = repo.target(key)
     if row is None:
-        return {"display": "none"}, None, [], {"display": "none"}, []
+        return hidden
     members, info = repo.members(key)
     missing = members[members["status"].isin(
         [repo.STATUS_MISSING, repo.STATUS_NO_PRICES])] \
@@ -471,13 +489,25 @@ def _detail(key, _refresh):
                   "status": r["status"]}
                  for r in hold.to_dict("records")]
 
+    b = repo.basket(key)
+    brows = [{"label": lbl if isinstance(lbl, str) else "",
+              "fund_id": f[3:] if f.startswith("YF:") else f, "weight": w}
+             for f, w, lbl in zip(b["fund_id"], b["weight"], b["label"])]
+    stamps = [a for a in b["as_of"] if isinstance(a, str)]
+    as_of = max(stamps) if stamps else None
     if row["kind"] == "basket":
-        b = repo.basket(key)
-        brows = [{"fund_id": f[3:] if f.startswith("YF:") else f,
-                  "weight": w} for f, w in zip(b["fund_id"], b["weight"])]
-        return {"display": "block"}, head, hold_rows, \
-            {"display": "block"}, brows
-    return {"display": "block"}, head, hold_rows, {"display": "none"}, []
+        title = "Futures and weights"
+        hint = "Yahoo front-month futures and their weights in the basket."
+    else:
+        title = "Index weights - the estimate"
+        hint = ("Country or region weights from the fund's factsheet, each "
+                "priced with a live Yahoo index (CASH = does not move). "
+                "With rows here the Day estimate uses these and the "
+                "holdings only explain the day; with none it scales up the "
+                "holdings. Then run Add missing instruments for any new "
+                "index.")
+    return ({"display": "block"}, head, hold_rows, {"display": "block"},
+            brows, title, hint, as_of)
 
 
 @callback(
@@ -487,7 +517,7 @@ def _detail(key, _refresh):
     prevent_initial_call=True,
 )
 def _basket_row(_n, rows):
-    return list(rows or []) + [{"fund_id": "", "weight": None}]
+    return list(rows or []) + [{"label": "", "fund_id": "", "weight": None}]
 
 
 @callback(
@@ -495,13 +525,13 @@ def _basket_row(_n, rows):
     Output("etft-refresh", "data", allow_duplicate=True),
     Input("etft-basket-save", "n_clicks"),
     State("etft-key", "data"), State("etft-basket", "data"),
-    State("etft-refresh", "data"),
+    State("etft-basket-asof", "value"), State("etft-refresh", "data"),
     prevent_initial_call=True,
 )
-def _basket_save(_n, key, rows, refresh):
+def _basket_save(_n, key, rows, as_of, refresh):
     if not key:
-        return "Select a basket first.", no_update
-    _, message = repo.save_basket(key, rows)
+        return "Select a fund first.", no_update
+    _, message = repo.save_basket(key, rows, as_of)
     return message, (refresh or 0) + 1
 
 

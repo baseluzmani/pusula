@@ -13,6 +13,7 @@ one on Yahoo, and inserts them together:
                  holdings the Fund compare tab shows.
     baskets      the futures behind UC14
     series       each target's own price series and residual proxy
+    indices      the live Yahoo indices behind a fund's index weights
     FX           YF:GBP<CCY>=X for every currency the above trade in
 
 Holdings with neither - no ticker-map record and no usable FT ticker, such
@@ -113,7 +114,7 @@ UNIT = {"GBP": "pound", "USD": "dollar", "EUR": "euro", "TRY": "lira",
         "INR": "rupee", "ZAR": "rand", "BRL": "real", "MXN": "peso",
         "SEK": "krona", "NOK": "krone", "DKK": "krone", "PLN": "zloty",
         "HKD": "dollar", "TWD": "dollar", "SGD": "dollar", "AUD": "dollar",
-        "CAD": "dollar", "NZD": "dollar"}
+        "CAD": "dollar", "NZD": "dollar", "SAR": "riyal"}
 TYPE_FOR = {"FUTURE": "Indicator", "ETF": "ETF", "INDEX": "Index",
             "MUTUALFUND": "Fund", "CRYPTOCURRENCY": "Crypto"}
 
@@ -150,6 +151,12 @@ def _needed(all_etfs: bool, min_weight: float, only: str | None = None
         for fid in (row.get("actual_fund_id"), row.get("residual_fund_id")):
             if isinstance(fid, str) and fid.startswith("YF:"):
                 wanted.append((fid, fid[3:], None, row["label"]))
+        idx = est_repo.index_slices(row)
+        for fid, lbl in zip(idx["fund_id"], idx["label"]):
+            if isinstance(fid, str) and fid.startswith("YF:"):
+                name = f"{lbl} index" if isinstance(lbl, str) and lbl \
+                    else fid[3:]
+                wanted.append((fid, name, None, row["label"]))
 
     if all_etfs:
         for etf in etf_repo.list_etfs():

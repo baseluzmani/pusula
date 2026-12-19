@@ -25,6 +25,20 @@ proxy for everything else:
 
 Contributions are shown so that they add up to the estimate.
 
+The index method
+----------------
+For a fund whose holdings on file are only its top ten, the final number
+comes from live index values instead: a fund-level split by country (or
+region) from its factsheet, each slice priced with that country's Yahoo
+index and converted to GBP the same way as a holding. A cash slice moves 0;
+a slice with no price is left out and the others share its weight.
+
+    index    sum(w * r_index) / sum(w)
+
+The holdings are still shown, at their own weights, to explain the day. A
+"Rest of fund" line takes whatever the index move leaves after them, so the
+lines add up to the index estimate - the holdings never change it.
+
 The backtest
 ------------
 The same weights applied to each past day, compared with the fund's own
@@ -49,6 +63,10 @@ STATUS_NO_MOVE = "no price on date"
 STATUS_NO_PRICES = "no prices"
 STATUS_MISSING = "not in instruments"
 STATUS_UNMAPPED = "no Yahoo symbol"
+STATUS_CASH = "cash"
+STATUS_REST = "rest of fund"
+
+CASH_ID = "CASH"                # an index slice that does not move
 
 
 def fx_fund_id(currency) -> str | None:
@@ -231,6 +249,118 @@ def _tidy(detail: pd.DataFrame) -> pd.DataFrame:
     return detail[cols].reset_index(drop=True)
 
 
+# --- Index method -----------------------------------------------------------
+
+def _split_cash(slices: pd.DataFrame) -> tuple[pd.DataFrame, float]:
+    """(priced slices as a holdings frame, cash weight). slices: label,
+    fund_id, weight."""
+    if slices is None or slices.empty:
+        return pd.DataFrame(columns=["name", "fund_id", "weight_pct"]), 0.0
+    df = slices.copy()
+    df["weight"] = pd.to_numeric(df["weight"], errors="coerce").fillna(0.0)
+    cash = df["fund_id"].astype(str).str.upper() == CASH_ID
+    cash_w = float(df.loc[cash, "weight"].sum())
+    rest = df[~cash]
+    labels = rest["label"] if "label" in rest.columns else rest["fund_id"]
+    hold = pd.DataFrame({
+        "name": [(str(l) if isinstance(l, str) and l.strip() else
+                  str(f).replace("YF:", "")) for l, f in
+                 zip(labels, rest["fund_id"])],
+        "fund_id": rest["fund_id"].values,
+        "weight_pct": rest["weight"].values,
+    })
+    return hold, cash_w
+
+
+def index_estimate(slices: pd.DataFrame, closes: pd.DataFrame,
+                   currency_of: dict, known_ids: set, as_of,
+                   hedged: bool = False) -> tuple[dict, pd.DataFrame]:
+    """
+    The fund's move on ``as_of`` from its index slices.
+
+    slices: label, fund_id (YF:<index> or CASH), weight (percent of the
+    fund). Returns (summary, detail) like estimate(): summary method
+    'index', priced_weight / moved_weight are shares of the slices; detail
+    has one row per slice and contributions that add up to the estimate.
+    """
+    hold, cash_w = _split_cash(slices)
+    summary, detail = estimate(hold, closes, currency_of, known_ids, as_of,
+                               None, hedged)
+    summary["method"] = "index"
+    priced = summary["priced_weight"]
+    denom = priced + cash_w
+    summary["index_weight"] = float(hold["weight_pct"].sum()) + cash_w
+    summary["cash_weight"] = cash_w
+    if priced <= 0 or denom <= 0:
+        return summary, detail
+    k = priced / denom
+    for key in ("local", "gbp"):
+        summary[key] = summary[key] * k
+    summary["fx"] = summary["gbp"] - summary["local"]
+    summary["headline"] = summary["local"] if hedged else summary["gbp"]
+    detail["contribution"] = detail["contribution"] * k
+    if cash_w > 0:
+        detail = pd.concat([detail, pd.DataFrame([{
+            "name": "Cash", "fund_id": None, "currency": "GBP",
+            "weight_pct": cash_w, "local": 0.0, "fx": 0.0, "gbp": 0.0,
+            "contribution": 0.0, "status": STATUS_CASH}])],
+            ignore_index=True)
+    return summary, detail
+
+
+def explain(holdings_detail: pd.DataFrame, total: float,
+            hedged: bool = False) -> pd.DataFrame:
+    """
+    The holdings at their own weights, plus a "Rest of fund" line that takes
+    what the index estimate ``total`` leaves after them, so the lines add up
+    to ``total``. Holdings that cannot be priced count in the rest.
+    """
+    d = holdings_detail.copy()
+    if d.empty or total is None or pd.isna(total):
+        return d
+    d = d[d["status"] != "proxy"]
+    key = "local" if hedged else "gbp"
+    ok = d["status"].isin([STATUS_PRICED, STATUS_NO_MOVE])
+    d["contribution"] = np.where(ok, d["weight_pct"] * d[key] / 100, np.nan)
+    shown = float(d.loc[ok, "contribution"].sum())
+    rest_w = max(0.0, 100.0 - float(d.loc[ok, "weight_pct"].sum()))
+    rest_c = float(total) - shown
+    rest = {"name": "Rest of fund (index less the holdings above)",
+            "fund_id": None, "currency": None, "weight_pct": rest_w,
+            "local": np.nan, "fx": np.nan,
+            "gbp": rest_c * 100 / rest_w if rest_w > 0 else np.nan,
+            "contribution": rest_c, "status": STATUS_REST}
+    return pd.concat([d, pd.DataFrame([rest])], ignore_index=True)
+
+
+def index_backtest(slices: pd.DataFrame, closes: pd.DataFrame,
+                   currency_of: dict, known_ids: set, actual: pd.Series,
+                   hedged: bool = False, days: int = BACKTEST_DAYS
+                   ) -> pd.DataFrame:
+    """backtest() for the index method: the slices' weighted move each day,
+    cash at 0, a slice with no price yet left out."""
+    cols = ["date", "est", "same", "next"]
+    hold, cash_w = _split_cash(slices)
+    ret, known = return_frames(closes)
+    if ret.empty or hold.empty:
+        return pd.DataFrame(columns=cols)
+    h = hold[hold["fund_id"].isin(known_ids)
+             & hold["fund_id"].isin(ret.columns)]
+    if h.empty:
+        return pd.DataFrame(columns=cols)
+    w = h.groupby("fund_id")["weight_pct"].sum()
+    ids = list(w.index)
+    local, _, gbp = gbp_returns(ret, known, currency_of, ids)
+    move = local if hedged else gbp
+    traded = ret[ids].notna().any(axis=1)
+    dates = move.index[traded]
+    m = move.loc[dates, ids]
+    wsum = m.notna().mul(w, axis=1).sum(axis=1) + cash_w
+    est = (m.fillna(0).mul(w, axis=1).sum(axis=1)
+           / wsum.where(wsum > cash_w)).dropna()
+    return _align(est, actual, days)
+
+
 # --- Backtest -------------------------------------------------------------
 
 def actual_returns(closes: pd.DataFrame, fund_id: str,
@@ -290,8 +420,13 @@ def backtest(holdings: pd.DataFrame, closes: pd.DataFrame, currency_of: dict,
         est = (covered + rest * move.loc[dates, residual_id].fillna(0)) / 100
     else:
         est = covered / wsum.replace(0, np.nan)
-    est = est.dropna()
+    return _align(est.dropna(), actual, days)
 
+
+def _align(est: pd.Series, actual: pd.Series | None, days: int
+           ) -> pd.DataFrame:
+    """Each day's estimate beside the fund's move on that date and its next
+    move after it."""
     act = actual.sort_index() if actual is not None else pd.Series(dtype=float)
     same = act.reindex(est.index)
     if act.empty:

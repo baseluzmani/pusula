@@ -164,6 +164,10 @@ How much two funds hold in common: for each company both own, the smaller of its
 
 A guess at today's move for a fund that has not priced yet: its holdings' moves today, converted to pounds and weighted by their share of the fund.
 
+## Index method {#index-method}
+
+Estimating a fund from live index values instead of its holdings: each country's share of the fund, from its factsheet, times that country's index move in pounds.
+
 ## Estimate error {#estimate-error}
 
 How far the estimate has typically been from the fund's real move over recent weeks. The smaller, the more you can trust today's estimate.

@@ -214,3 +214,63 @@ def test_new_basket_added_to_seeded_tables(fund_db):
     assert rows.iloc[0]["label"] == "UC14 mine"
     assert list(est_repo.basket("BASKET:UC14")["fund_id"]) == ["YF:HG=F"]
     assert len(est_repo.basket("BASKET:AIGA")) == 10
+
+
+def test_index_slices_seeded_and_saved(fund_db):
+    """A holdings target in INDEX_SEEDS gets its country weights once; the
+    script asks for the indices; saving keeps CASH and the date."""
+    sharia = est_repo.target("COMPOSITE:HSBC_SHARIA")
+    sl = est_repo.index_slices(sharia)
+    assert "YF:SPUS" in set(sl["fund_id"]) and "CASH" in set(sl["fund_id"])
+    assert set(sl["as_of"]) == {est_repo.INDEX_AS_OF}
+    assert est_repo.index_slices(est_repo.target("BASKET:UC14")).empty
+    wanted, _ = ac._needed(False, 0.0)
+    assert {"YF:SPUS", "YF:^FTSE", "YF:1306.T"} <= set(wanted["fund_id"])
+
+    n, _ = est_repo.save_basket("COMPOSITE:HSBC_SHARIA", [
+        {"label": "US", "fund_id": "^GSPC", "weight": 97},
+        {"label": "Cash", "fund_id": "cash", "weight": 3},
+        {"label": "", "fund_id": "", "weight": 5}], "2026-12-31")
+    assert n == 2
+    sl = est_repo.index_slices(sharia)
+    assert dict(zip(sl["fund_id"], sl["label"])) == {"YF:^GSPC": "US",
+                                                     "CASH": "Cash"}
+    assert set(sl["as_of"]) == {"2026-12-31"}
+    # Edited slices survive a restart; nothing is re-seeded.
+    est_repo._ready = False
+    est_repo.ensure_tables()
+    assert len(est_repo.index_slices(sharia)) == 2
+
+
+def test_index_seed_for_target_added_later(fund_db):
+    est_repo.ensure_tables()                 # seeded without Japan
+    conn = sqlite3.connect(fund_db)
+    conn.execute("INSERT INTO composites VALUES ('COMPOSITE:HSBC_JAPAN', "
+                 "'HSBC Pension Japan', 'Fund', 'AB')")
+    conn.execute("INSERT INTO composite_components VALUES "
+                 "('COMPOSITE:HSBC_JAPAN', 'UNDER', 1.0)")
+    conn.commit()
+    conn.close()
+    ok, _, key = est_repo.add_target("COMPOSITE:HSBC_JAPAN")
+    assert ok and key == "COMPOSITE:HSBC_JAPAN"
+    sl = est_repo.index_slices(est_repo.target(key))
+    assert list(sl["fund_id"]) == ["YF:1306.T"]
+
+
+def test_old_basket_table_gets_new_columns(fund_db):
+    conn = sqlite3.connect(fund_db)
+    conn.executescript("""
+        CREATE TABLE etf_est_targets (target TEXT PRIMARY KEY, label TEXT,
+            kind TEXT, actual_fund_id TEXT, residual_fund_id TEXT,
+            hedged INTEGER DEFAULT 0, sort_order INTEGER DEFAULT 50,
+            active INTEGER DEFAULT 1);
+        CREATE TABLE etf_est_basket (target TEXT, fund_id TEXT, weight REAL,
+            PRIMARY KEY (target, fund_id));
+        INSERT INTO etf_est_targets (target, label, kind, actual_fund_id)
+        VALUES ('COMPOSITE:HSBC_SHARIA', 'Sharia', 'holdings',
+                'COMPOSITE:HSBC_SHARIA');
+    """)
+    conn.commit()
+    conn.close()
+    sl = est_repo.index_slices(est_repo.target("COMPOSITE:HSBC_SHARIA"))
+    assert len(sl) == 6 and "label" in sl.columns
