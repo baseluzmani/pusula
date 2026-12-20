@@ -24,7 +24,7 @@ import pandas as pd
 
 from core import theme, finance as fin
 from core.repo import portfolio as repo
-from core.roce import MIN_DAYS_TO_ANNUALISE, roce_map
+from core.roce import MIN_DAYS_TO_ANNUALISE, held_days, roce_map
 from ui.help import help_title
 from ui import export
 
@@ -286,9 +286,9 @@ def _return_td(pos, attr):
         style = {**style, "fontStyle": "italic"}
     span = ""
     if pos.start_date is not None and pos.end_date is not None:
-        years = (pos.end_date - pos.start_date).days / 365
-        span = f"{pos.start_date:%d %b %Y} to {pos.end_date:%d %b %Y}, {years:.1f} years"
-    tip = ("Period return: the XIRR compounded over the holding period. "
+        days = held_days(pos.days_deployed, pos.qty > 0)
+        span = f"{pos.start_date:%d %b %Y} to {pos.end_date:%d %b %Y}, {days:,} days held"
+    tip = ("Period return: the XIRR compounded over the days held. "
            if attr == "period_return" else
            "XIRR: annual money-weighted return from the dated cash flows. ")
     return html.Td(f"{v * 100:+.1f}%", style=style, title=tip + span)

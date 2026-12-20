@@ -29,9 +29,12 @@ METRIC CONTRACT
                      anything is held. Same-date flows are summed.
     xirr             the annual rate r that makes the present value of flows
                      zero:  sum(cf_i / (1 + r) ** (days_i / 365)) = 0
-    period_return    (1 + xirr) ** years - 1, years = (end - start) / 365;
-                     start is the first trade, end is today while held, else
-                     the last trade. The whole-period return the XIRR implies.
+    period_return    (1 + xirr) ** (held_days / 365) - 1: the XIRR compounded
+                     over the time money was actually in the position. A
+                     stretch with nothing held (sold, bought back months
+                     later) does not count, so it is not charged the rate.
+                     held_days = days held at the close, less today's close
+                     while still held (today has not run overnight yet).
 
 Aggregation across instruments:
 
@@ -426,15 +429,22 @@ def xirr(flows: pd.Series) -> float | None:
     return float(np.expm1((lo + hi) / 2))
 
 
-def period_return(rate: float | None, start: pd.Timestamp | None,
-                  end: pd.Timestamp | None) -> float | None:
-    """The whole-period return an annual rate implies between two dates."""
-    if rate is None or start is None or end is None:
+def held_days(days_deployed: int, still_held: bool) -> int:
+    """Days money was in the position: closes held, less today's while
+    still held, since today has not yet run overnight."""
+    return max(days_deployed - (1 if still_held else 0), 0)
+
+
+def period_return(rate: float | None, days: int) -> float | None:
+    """The return an annual rate implies over `days` days held.
+
+    Days held, not the calendar span from first to last trade: a position
+    sold and bought back months later had no money in it in between, and
+    compounding the rate over that gap would overstate the gain or loss.
+    """
+    if rate is None or days <= 0:
         return None
-    years = (pd.Timestamp(end) - pd.Timestamp(start)).days / DAYS_IN_YEAR
-    if years <= 0:
-        return None
-    return float((1.0 + rate) ** years - 1.0)
+    return float((1.0 + rate) ** (days / DAYS_IN_YEAR) - 1.0)
 
 
 def _exposure(qty_daily: pd.Series, book_daily: pd.Series,
@@ -649,7 +659,7 @@ def compute_position(
         value_gap_days=value_gap_days,
         flows=flows,
         xirr=rate,
-        period_return=period_return(rate, start_date, end_date),
+        period_return=period_return(rate, held_days(days_deployed, qty > 0)),
         start_date=start_date,
         end_date=end_date,
         currency=currency,
@@ -813,7 +823,8 @@ def aggregate(members: list[Position]) -> Basket | None:
         avg_value=float(held.mean()) if len(held) else 0.0,
         peak_value=float(daily.max()) if len(daily) else 0.0,
         xirr=rate,
-        period_return=period_return(rate, start, end),
+        period_return=period_return(
+            rate, held_days(int(len(held)), any(p.qty > 0 for p in members))),
         start_date=start,
         end_date=end,
         members=members,

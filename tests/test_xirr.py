@@ -5,7 +5,8 @@
 import pandas as pd
 import pytest
 
-from core.roce import aggregate, compute_position, npv, period_return, xirr
+from core.roce import (aggregate, compute_position, held_days, npv,
+                        period_return, xirr)
 
 
 def flows(pairs):
@@ -55,11 +56,16 @@ def test_no_rate_without_time_or_without_both_signs():
     assert xirr(flows([("2026-01-01", 1000)])) is None
 
 
-def test_period_return_compounds_the_rate():
-    s, e = pd.Timestamp("2020-01-01"), pd.Timestamp("2022-01-01")
-    assert period_return(0.10, s, e) == pytest.approx(1.1 ** (731 / 365) - 1)
-    assert period_return(None, s, e) is None
-    assert period_return(0.10, s, s) is None
+def test_period_return_compounds_over_days_held():
+    assert period_return(0.10, 730) == pytest.approx(1.1 ** 2 - 1)
+    assert period_return(None, 730) is None
+    assert period_return(0.10, 0) is None
+
+
+def test_held_days_leaves_out_today_while_still_held():
+    assert held_days(366, still_held=True) == 365
+    assert held_days(365, still_held=False) == 365
+    assert held_days(1, still_held=True) == 0
 
 
 # --- positions ----------------------------------------------------------------
@@ -120,6 +126,28 @@ def test_transfer_between_accounts_changes_nothing():
     assert b.xirr == pytest.approx(a.xirr)
     assert b.avg_value == pytest.approx(a.avg_value)
     assert b.peak_value == pytest.approx(a.peak_value)
+
+
+def test_period_leaves_out_a_stretch_with_nothing_held():
+    """Sold out, then bought back months later (the UBS CMCI case): the
+    months in between had no money in them, so Period is the XIRR over the
+    days actually held, close to P&L / average value - not the rate
+    compounded over the whole calendar span."""
+    closes = pd.Series(
+        [100.0, 95.0, 95.0, 90.0],
+        index=pd.to_datetime(["2026-05-07", "2026-06-15",
+                              "2026-10-20", "2026-12-18"]))
+    t = ledger([("2026-05-07", 100, -10000.0),     # 100 at 100
+                ("2026-06-15", -100, 9500.0),      # out at 95
+                ("2026-10-20", 100, -9500.0)])     # back in at 95
+    p = compute_position(t, latest_price=90.0, asof=ASOF, closes_gbp=closes)
+    held = held_days(p.days_deployed, True)
+    assert held == ((pd.Timestamp("2026-06-15") - pd.Timestamp("2026-05-07")).days
+                    + (ASOF - pd.Timestamp("2026-10-20")).days)
+    assert p.period_return == pytest.approx((1 + p.xirr) ** (held / 365) - 1)
+    span = (ASOF - pd.Timestamp("2026-05-07")).days
+    assert p.period_return > (1 + p.xirr) ** (span / 365) - 1   # smaller loss
+    assert p.period_return == pytest.approx(p.total_pnl / p.avg_value, abs=0.01)
 
 
 def test_closed_position_ends_at_its_last_trade():

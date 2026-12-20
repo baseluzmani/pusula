@@ -34,6 +34,7 @@ from core.roce import (
     Position,
     aggregate,
     compute_all,
+    held_days,
     load_latest_prices,
     load_trades,
     validate,
@@ -364,9 +365,9 @@ HEADER_TIPS = {
     "total_pnl": "Total P&L in GBP: value today plus everything taken out "
                  "(sales, dividends), less everything paid in (buys, "
                  "commission)",
-    "period_return": "Period return: the XIRR compounded over the whole "
-                     "holding period, from the first trade to today (or to "
-                     "the last trade, if sold out)",
+    "period_return": "Period return: the XIRR compounded over the days "
+                     "held. Stretches with nothing held (sold, then bought "
+                     "back later) are left out",
     "xirr": "XIRR: annual money-weighted return, from every dated cash flow "
             "and today's value. Greyed under "
             f"{MIN_DAYS_TO_ANNUALISE} days, where a yearly rate is misleading",
@@ -514,7 +515,8 @@ def positions_to_rows(members: list[Position], asof: pd.Timestamp,
             "total_pnl": p.total_pnl,
             "period_return": p.period_return,
             "xirr": p.xirr,
-            "_span": span_text(p.start_date, p.end_date, p.status == "open"),
+            "_span": span_text(p.start_date, p.end_date, p.status == "open",
+                               held_days(p.days_deployed, p.qty > 0)),
             # 1/0, not True/False: the table's filter "{_short} = 1" never
             # matches a boolean, so short holdings were never greyed out.
             "_short": int(p.days_deployed < MIN_DAYS_TO_ANNUALISE),
@@ -524,13 +526,13 @@ def positions_to_rows(members: list[Position], asof: pd.Timestamp,
     return rows
 
 
-def span_text(start, end, open_: bool) -> str:
-    """'18 May 2026 to today, 0.6 years' - the stretch a return covers."""
+def span_text(start, end, open_: bool, days: int) -> str:
+    """'07 May 2026 to today, 98 days held' - the stretch a return covers
+    and the days money was in it, which Period compounds over."""
     if start is None or end is None:
         return ""
-    years = (pd.Timestamp(end) - pd.Timestamp(start)).days / 365
     to = "today" if open_ else f"{pd.Timestamp(end):%d %b %Y}"
-    return f"{pd.Timestamp(start):%d %b %Y} to {to}, {years:.1f} years"
+    return f"{pd.Timestamp(start):%d %b %Y} to {to}, {days:,} days held"
 
 
 def metric(label: str, value: str, sub: str = "") -> html.Div:
@@ -781,7 +783,8 @@ def update_basket(selected, _version):
         metric("Days held", f"{b.days_deployed:,}",
                "union, flat days excluded"),
         metric("Period return", pct(b.period_return),
-               span_text(b.start_date, b.end_date, is_open)),
+               span_text(b.start_date, b.end_date, is_open,
+                         held_days(b.days_deployed, is_open))),
         metric("XIRR", pct(b.xirr),
                "a year" if can_annualise
                else f"under {MIN_DAYS_TO_ANNUALISE} days, too few to rely on"),

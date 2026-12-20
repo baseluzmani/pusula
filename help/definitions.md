@@ -22,7 +22,7 @@ The yearly return on the money you actually put in and took out, counting when e
 
 ## Period return {#period-return}
 
-What the XIRR adds up to over the whole time you held the holding, from the first trade to today (or to the last trade, once sold out).
+What the XIRR adds up to over the days you actually held the holding. If you sold out and bought back later, the time in between, with no money in it, is left out.
 
 ## FX P&L {#fx-pnl}
 
