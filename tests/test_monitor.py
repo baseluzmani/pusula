@@ -121,6 +121,44 @@ def test_not_enough_history_for_the_average():
     assert r["short"]
 
 
+# --- 200-week average ---------------------------------------------------------------
+
+def test_200_week_average_by_hand():
+    d = weekdays(1500)
+    c = wiggle(len(d), noise=0.01)
+    r = mon.metrics(frame("A", d, c)).iloc[0]
+    s = pd.Series(c, index=d)
+    weekly = s.resample("W-FRI").last().dropna()
+    # The previous 199 weekly closes plus today's close for this week.
+    by_hand = (weekly.iloc[-200:-1].sum() + c[-1]) / 200
+    assert r["ma_week"] == pytest.approx(by_hand)
+    assert r["vs_ma_week"] == pytest.approx((c[-1] / by_hand - 1) * 100)
+    assert r["weeks_history"] == len(weekly)
+
+
+def test_200_week_line_matches_the_table_on_the_last_day():
+    d = weekdays(1500)
+    s = pd.Series(wiggle(len(d), noise=0.01), index=d)
+    out = mon.with_ma(s, 200, 50, 200)
+    r = mon.metrics(frame("A", d, s.to_numpy())).iloc[0]
+    assert out["ma_week"].iloc[-1] == pytest.approx(r["ma_week"])
+    # NaN until 200 weeks exist, then filled every day.
+    first = out["ma_week"].first_valid_index()
+    assert out.loc[first:, "ma_week"].notna().all()
+    assert (first - d[0]).days >= 199 * 7
+
+
+def test_200_week_needs_four_years():
+    d = weekdays(700)
+    r = mon.metrics(frame("A", d, wiggle(len(d)))).iloc[0]
+    assert r["ma_week"] is None and r["vs_ma_week"] is None
+    assert 0 < r["weeks_history"] < 200
+
+
+def test_lookback_covers_200_weeks():
+    assert mon.lookback_days(mon.Rules()) >= 200 * 7
+
+
 # --- your levels --------------------------------------------------------------------
 
 def test_targets_near_and_hit():

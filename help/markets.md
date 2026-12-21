@@ -78,7 +78,7 @@ Terms: universe, drawdown-52w, moving-averages, trend-phase, next-cross, monitor
 
 ### Monitor table {#table}
 
-One row per instrument with its fall from the 52-week high, its position against the 50- and 200-day averages, your levels and its status. Status thresholds can be changed in Data → Config.
+One row per instrument with its fall from the 52-week high, its position against the 50- and 200-day averages and the 200-week average, your levels and its status. Status thresholds can be changed in Data → Config.
 
 ### Instrument detail {#detail}
 

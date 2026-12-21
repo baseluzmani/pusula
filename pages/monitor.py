@@ -239,11 +239,11 @@ def _compute(store, _refresh):
         f"As of {pd.Timestamp(latest):%d %b %Y}",
         f"{len(rows)} instruments",
         f"{n_review} review, {n_watch} watch",
-        f"52-week high, {rules.ma_days}-day average",
+        f"52-week high, {rules.ma_days}-day and {rules.ma_weeks}-week averages",
         "prices in quote units",
     ])
     data = {"rows": rows, "ma_days": rules.ma_days,
-            "ma_fast_days": rules.ma_fast_days}
+            "ma_fast_days": rules.ma_fast_days, "ma_weeks": rules.ma_weeks}
     lay = universe.etf_layout(
         store, pd.DataFrame({"fund_id": [r["fund_id"] for r in rows]}),
         no_row="short history")
@@ -295,6 +295,7 @@ COLS = [  # key, label, align, sort key
     ("vs_ma_fast", "vs 50d", "right", "vs_ma_fast"),
     ("vs_ma", "vs 200d", "right", "vs_ma"),
     ("days_below_ma", "Below", "right", "days_below_ma"),
+    ("vs_ma_week", "vs 200w", "right", "vs_ma_week"),
     ("cross", "50/200", "left", "cross_days"),
     ("next", "Next cross", "left", "next_due"),
     ("buy", "Buy", "right", "dist_buy"),
@@ -342,6 +343,7 @@ def _table(data, _clicks, sort):
 
     ma_days = data.get("ma_days", 200)
     fast_days = data.get("ma_fast_days", 50)
+    ma_weeks = data.get("ma_weeks", 200)
     cols = COLS if not etf else (
         COLS[:2] + [(universe.WEIGHT, "Weight", "right", universe.WEIGHT)]
         + COLS[2:])
@@ -349,6 +351,7 @@ def _table(data, _clicks, sort):
     def header(label):
         # Labels follow the configured lengths, e.g. "vs 50d", "50/200".
         return {"vs 50d": f"vs {fast_days}d", "vs 200d": f"vs {ma_days}d",
+                "vs 200w": f"vs {ma_weeks}w",
                 "50/200": f"{fast_days}/{ma_days}"}.get(label, label)
 
     def arrow(key):
@@ -404,6 +407,8 @@ def _table(data, _clicks, sort):
             html.Td(_pct(r["vs_ma"]), style=num),
             html.Td(f"{r['days_below_ma']}d" if r["days_below_ma"] else "\u2014",
                     style=num),
+            html.Td(_pct(r.get("vs_ma_week")), style=num,
+                    title=_week_title(r, ma_weeks)),
             _cross_cell(r, fast_days, ma_days, cell),
             _next_cell(r, fast_days, ma_days, cell),
             _level_cell(r["buy_target"], r["dist_buy"], r["buy_state"],
@@ -622,7 +627,8 @@ def _detail(selected, data):
     return (shown, f"{r['name']} \u00b7 {r['status']}"
                    + (f" \u2014 {r['reasons']}" if r["reasons"] else "")
                    + (f" \u00b7 {r['phase']} phase" if r.get("phase") else ""),
-            _chart(selected, r, ma_days, fast_days),
+            _chart(selected, r, ma_days, fast_days,
+                   data.get("ma_weeks", 200)),
             r["buy_target"], r["sell_target"], r["review_level"],
             r["note"] or "",
             f"Buy target ({unit})", f"Sell target ({unit})",
@@ -662,15 +668,17 @@ def _phase_note(current, fast_days, ma_days):
               "borderTop": f"1px solid {theme.LINE_SOFT}", "paddingTop": "8px"})
 
 
-def _chart(fund_id, r, ma_days, fast_days=50):
-    since = (pd.Timestamp.now().normalize()
-             - pd.Timedelta(days=365 + int(ma_days * 7 / 5) + 30))
+def _chart(fund_id, r, ma_days, fast_days=50, ma_weeks=200):
+    # Enough history for a year of the 200-day line and for the 200-week
+    # line across the year shown.
+    back = max(365 + int(ma_days * 7 / 5) + 30, 365 + ma_weeks * 7 + 14)
+    since = pd.Timestamp.now().normalize() - pd.Timedelta(days=back)
     px = repo.prices([fund_id], min_date=since.strftime("%Y-%m-%d"))
     fig = go.Figure()
     if px.empty:
         return fig
-    s = pd.Series(px["close"].to_numpy(), index=px["date"])
-    full = mon.with_ma(s, ma_days, fast_days)
+    s = pd.Series(px["close"].to_numpy(), index=pd.to_datetime(px["date"]))
+    full = mon.with_ma(s, ma_days, fast_days, ma_weeks)
     df = full[full.index >= full.index[-1] - pd.Timedelta(days=365)]
     unit = r["unit"]
 
@@ -684,6 +692,13 @@ def _chart(fund_id, r, ma_days, fast_days=50):
             line=dict(color=theme.NEUTRAL, width=1.2, dash="dash"),
             hovertemplate="%{x|%d %b %Y}: %{y:,.2f}<extra>" + f"{ma_days}-day"
                           "</extra>"))
+    if df["ma_week"].notna().any():
+        fig.add_trace(go.Scatter(
+            x=df.index, y=df["ma_week"], mode="lines",
+            name=f"{ma_weeks}-week",
+            line=dict(color=theme.NEEDLE, width=1.4, dash="dot"),
+            hovertemplate="%{x|%d %b %Y}: %{y:,.2f}<extra>"
+                          + f"{ma_weeks}-week</extra>"))
     if df["ma_fast"].notna().any():
         fig.add_trace(go.Scatter(
             x=df.index, y=df["ma_fast"], mode="lines",
@@ -742,8 +757,10 @@ def _chart(fund_id, r, ma_days, fast_days=50):
                       annotation_position="top left",
                       annotation_font=dict(size=10, color=colour))
 
-    # Keep every level on screen even when it is far from the price.
-    ys = list(df["close"].dropna()) + [lv[0] for lv in levels]
+    # Keep every level, and the 200-week line, on screen even when they are
+    # far from the price.
+    ys = (list(df["close"].dropna()) + [lv[0] for lv in levels]
+          + list(df["ma_week"].dropna()))
     lo, hi = min(ys), max(ys)
     pad = (hi - lo) * 0.06 or hi * 0.05
     fig.update_layout(
@@ -789,6 +806,16 @@ def _price(v, unit):
         return "\u2014"
     text = f"{v:,.2f}" if abs(v) < 1000 else f"{v:,.0f}"
     return f"{text}{unit}" if unit == "p" else f"{text} {unit}".strip()
+
+
+def _week_title(r, weeks):
+    """Hover for the vs 200w cell: the average itself, or why it is blank."""
+    if r.get("ma_week") is not None:
+        return (f"{weeks}-week average {_price(r['ma_week'], r['unit'])}: "
+                "the average of the last 200 weekly closes, this week at "
+                "today's price")
+    return (f"Needs {weeks} weeks of price history; "
+            f"{r.get('weeks_history') or 0} weeks on file")
 
 
 def _pct(v):

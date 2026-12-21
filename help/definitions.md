@@ -92,6 +92,8 @@ How far the price is below its highest close of the past year. Also shown agains
 
 The average closing price of the last 50 or 200 trading days. Being below the 200-day average for a long time is a sign of a weak trend.
 
+The 200-week average is the same idea over about four years: the average of the last 200 weekly closes, with this week counted at today's price. It shows the long-run trend; a price near or below it is unusually low by long-run standards. It needs four years of prices, so newer holdings show a dash. For information only; it does not change the status.
+
 ## Trend phase {#trend-phase}
 
 Uptrend: the 50-day average is above the 200-day and the price is above the 50-day. Weakening: the averages are still in an uptrend but the price has dropped below the 50-day. Downtrend: the reverse of an uptrend. Improving: a downtrend where the price has climbed back above the 50-day.

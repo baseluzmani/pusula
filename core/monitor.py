@@ -13,6 +13,11 @@ The measures, per instrument, on its own closes in its own quote units
     200-day        last / average of the last 200 closes - 1, and how many
                    consecutive closes have been below that average
     50-day         last / average of the last 50 closes - 1
+    200-week       last / average of the last 200 weekly closes - 1. A
+                   week's close is its last close (weeks end on Friday); the
+                   current week counts at today's price, the usual
+                   convention. None with under 200 weeks of history.
+                   Informational: it does not feed the status.
     50/200 cross   whether the 50-day average is above the 200-day (after a
                    "golden cross") or below it (after a "death cross"), and
                    how long ago it last crossed. Informational only: it lags
@@ -97,24 +102,47 @@ class Rules:
     ma_watch_days: int = 10
     near_pct: float = 5.0
     cross_horizon: int = 20
+    ma_weeks: int = 200
 
 
 def lookback_days(rules: Rules) -> int:
     """Calendar days of prices needed: a year for the high and sigma, plus
-    enough before that for the 200-day average to exist across the year."""
-    return max(HIGH_DAYS, VOL_DAYS) + int(rules.ma_days * 7 / 5) + 30
+    enough before that for the 200-day average to exist across the year,
+    and enough for the 200-week average today."""
+    daily = max(HIGH_DAYS, VOL_DAYS) + int(rules.ma_days * 7 / 5) + 30
+    return max(daily, rules.ma_weeks * 7 + 14)
+
+
+def week_ma(closes: pd.Series, weeks: int) -> pd.Series:
+    """The `weeks`-week average of weekly closes, as of every day in
+    `closes` (date-indexed): the previous weeks-1 completed weekly closes
+    plus that day's close standing in for its own week. NaN until there
+    are enough weeks. The last value is the figure in the table."""
+    s = closes.dropna().sort_index()
+    if s.empty or weeks < 2:
+        return pd.Series(np.nan, index=s.index, dtype=float)
+    s.index = pd.DatetimeIndex(s.index)
+    wk = s.resample("W-FRI").last().dropna()
+    # Sum of the weeks-1 weekly closes before each week.
+    before = wk.rolling(weeks - 1, min_periods=weeks - 1).sum().shift(1)
+    week_of = s.index.to_period("W-FRI").end_time.normalize()
+    prior = before.reindex(week_of).to_numpy(dtype=float)
+    return pd.Series((prior + s.to_numpy(dtype=float)) / weeks, index=s.index)
 
 
 def with_ma(closes: pd.Series, ma_days: int,
-            fast_days: int | None = None) -> pd.DataFrame:
+            fast_days: int | None = None,
+            weeks: int | None = None) -> pd.DataFrame:
     """date-indexed close plus its moving averages, NaN until there are
-    enough closes: "ma" (ma_days) and, when fast_days is given, "ma_fast".
-    For the Monitor chart."""
+    enough closes: "ma" (ma_days), "ma_fast" when fast_days is given and
+    "ma_week" (week_ma) when weeks is given. For the Monitor chart."""
     s = closes.dropna().sort_index()
     out = pd.DataFrame({"close": s,
                         "ma": s.rolling(ma_days, min_periods=ma_days).mean()})
     if fast_days:
         out["ma_fast"] = s.rolling(fast_days, min_periods=fast_days).mean()
+    if weeks:
+        out["ma_week"] = week_ma(s, weeks).to_numpy()
     return out
 
 
@@ -204,7 +232,8 @@ def metrics(prices: pd.DataFrame, targets: pd.DataFrame | None = None,
     """
     cols = ["fund_id", "as_of", "price", "high", "high_date", "dd",
             "dd_sigma", "days_since_high", "vol", "ma", "vs_ma",
-            "days_below_ma", "ma_fast", "vs_ma_fast", "cross", "cross_date",
+            "days_below_ma", "ma_fast", "vs_ma_fast", "ma_week", "vs_ma_week",
+            "weeks_history", "cross", "cross_date",
             "cross_days", "cross_span", "phase", "ma_gap", "next_cross",
             "next_days", "next_due", "next_date", "next_level", "trend_slope",
             "trend_days", "be_near_k", "be_near", "be_far_k", "be_far",
@@ -296,6 +325,15 @@ def _one(dates, closes, rules: Rules) -> dict:
                 cross_date = events[-1][0]
                 cross_days = int((end - cross_date.to_datetime64()) / day)
 
+    # 200-week average (informational).
+    ma_week, vs_week, n_weeks = np.nan, np.nan, 0
+    if rules.ma_weeks:
+        s = pd.Series(closes, index=pd.DatetimeIndex(dates))
+        n_weeks = int(s.resample("W-FRI").last().notna().sum())
+        if n_weeks >= rules.ma_weeks:
+            ma_week = float(week_ma(s, rules.ma_weeks).iloc[-1])
+            vs_week = price / ma_week - 1
+
     # Trend phase and the next cross need both averages.
     phase, nxt = None, dict.fromkeys(NEXT_KEYS)
     if cross is not None:
@@ -316,6 +354,9 @@ def _one(dates, closes, rules: Rules) -> dict:
         "days_below_ma": int(below),
         "ma_fast": float(ma_fast) if not np.isnan(ma_fast) else None,
         "vs_ma_fast": float(vs_fast * 100) if not np.isnan(vs_fast) else None,
+        "ma_week": float(ma_week) if not np.isnan(ma_week) else None,
+        "vs_ma_week": float(vs_week * 100) if not np.isnan(vs_week) else None,
+        "weeks_history": n_weeks,
         "cross": cross,
         "cross_date": cross_date,
         "cross_days": cross_days,
