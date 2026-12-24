@@ -355,9 +355,10 @@ def _spoken(page_rows) -> tuple[list, int]:
         text += " " + " ".join(t for *_x, t in cells).lower()
         if span is None and (m := re.search(
                 r"(quarter|three months|half year|six months|nine months|"
-                r"year)\s+ended\s+\d{1,2}\s+([a-z]+)", text)):
+                r"twelve months|year)\s+ended\s+\d{1,2}\s+([a-z]+)", text)):
             months = {"quarter": 3, "three months": 3, "half year": 6,
-                      "six months": 6, "nine months": 9, "year": 12}[m[1]]
+                      "six months": 6, "nine months": 9,
+                      "twelve months": 12, "year": 12}[m[1]]
             span = months, ct.MONTHS.get(m[2])
         years = [(c, int(y[0])) for c in cells
                  if (y := re.search(r"20\d\d", c[2]))
@@ -381,7 +382,7 @@ def astrazeneca(page: str) -> dict:
              "dividends": r"Dividends paid",
              "buybacks": r"(Repurchase of|Payments to acquire own) shares"}
     for rows in ct.grids(page, r"Finance expense", r"Diluted earnings per",
-                         r"Profit before tax"):
+                         r"Profit before tax", strips=True):
         columns, first = _spoken(rows)
         if not columns:
             continue
@@ -398,7 +399,8 @@ def astrazeneca(page: str) -> dict:
         if name == "tax":
             values[(name, p, m)] = -v        # shown as a deduction
     for rows in ct.grids(page, r"Net cash inflow from operating",
-                         r"Purchase of property", r"Dividends paid"):
+                         r"Purchase of property", r"Dividends paid",
+                         strips=True):
         columns, first = _spoken(rows)
         if columns:
             for name, pattern in flows.items():

@@ -110,6 +110,31 @@ def known_refs(company_id: str) -> set:
                         "ref IS NOT NULL", (company_id,))["ref"])
 
 
+def to_read_again(company_id: str, changed: str) -> set:
+    """Refs whose newest reading had something wrong and is older than
+    ``changed``, when the readers last learned something. What was discarded
+    stays so."""
+    ensure_tables()
+    df = db.query("""
+        SELECT ref, state, problems, created_at FROM co_reading
+        WHERE company = ? AND ref IS NOT NULL ORDER BY id
+    """, (company_id,))
+    last = {r["ref"]: r for r in df.to_dict("records")}
+    return {ref for ref, r in last.items() if r["state"] != "discarded"
+            and json.loads(r["problems"]) and r["created_at"] < changed}
+
+
+def drop_waiting(company_id: str, ref: str) -> None:
+    """Remove a reading that waits for review, to put a better one there."""
+    old = "SELECT id FROM co_reading WHERE company = ? AND ref = ? AND " \
+          "state = 'waiting'"
+    with db.get_conn() as conn:
+        conn.execute(f"DELETE FROM co_unit_value WHERE reading IN ({old})",
+                     (company_id, ref))
+        conn.execute(f"DELETE FROM co_reading WHERE id IN ({old})",
+                     (company_id, ref))
+
+
 def add_reading(company_id: str, source: str, title: str, period_end: str,
                 filed: str, rows: list[dict], ref: str | None = None,
                 url: str | None = None, structure: str = "",

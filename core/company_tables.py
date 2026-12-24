@@ -23,6 +23,10 @@ from calendar import monthrange
 
 from core.unit_history import LINE, PROFIT, REVENUE, SEGMENT, TOTAL
 
+# When these readers last learned a new layout. Reports read before this with
+# something wrong are read once more by the next check.
+CHANGED = "2026-12-24T13:00:00"
+
 CER = "cer"                  # growth at constant exchange rates, a fraction
 USD = "usd"                  # group revenue in US dollars, as published
 
@@ -54,30 +58,71 @@ def _plain(fragment: str) -> str:
     return " ".join(text.split())
 
 
-def grids(page: str, *patterns: str) -> list[list[list[tuple]]]:
-    """Tables whose text matches every pattern, as rows of
-    (first column, last column, text); blank cells left out."""
+def _rows(fragment: str) -> list[list[tuple]]:
+    """Rows of (first column, last column, text); blank cells left out."""
     from bs4 import BeautifulSoup
-    out = []
-    for fragment in _tables(page):
+    rows = []
+    for tr in BeautifulSoup(fragment, "html.parser").find_all("tr"):
+        cells, col = [], 0
+        for td in tr.find_all(["td", "th"]):
+            try:
+                span = max(1, int(td.get("colspan") or 1))
+            except ValueError:
+                span = 1
+            words = " ".join(td.get_text(" ").split())
+            if words:
+                cells.append((col, col + span - 1, words))
+            col += span
+        if cells:
+            rows.append(cells)
+    return rows
+
+
+def grids(page: str, *patterns: str,
+          strips: bool = False) -> list[list[list[tuple]]]:
+    """Tables whose text matches every pattern, as _rows(). ``strips``: a
+    table without a year gets the headings from the small tables above it."""
+    out, fragments = [], _tables(page)
+    for i, fragment in enumerate(fragments):
         text = _plain(fragment)
         if not all(re.search(p, text) for p in patterns):
             continue
-        rows = []
-        for tr in BeautifulSoup(fragment, "html.parser").find_all("tr"):
-            cells, col = [], 0
-            for td in tr.find_all(["td", "th"]):
-                try:
-                    span = max(1, int(td.get("colspan") or 1))
-                except ValueError:
-                    span = 1
-                words = " ".join(td.get_text(" ").split())
-                if words:
-                    cells.append((col, col + span - 1, words))
-                col += span
-            if cells:
-                rows.append(cells)
+        rows = _rows(fragment)
+        if strips and not any(_YEAR.search(t) for cells in rows[:5]
+                              for *_x, t in cells):
+            rows = _headings(fragments[max(0, i - 3):i], rows) + rows
         out.append(rows)
+    return out
+
+
+_YEAR = re.compile(r"\b20\d\d\b")
+
+
+def _headings(above: list[str], rows: list) -> list:
+    """AstraZeneca puts the periods of some tables in a table of their own
+    just above ('Q1 2024', then '% Change'). Looks back over tables without
+    figures to the one with a year; [] if there is none."""
+    found = []
+    for fragment in reversed(above):
+        strip = _rows(fragment) if len(_plain(fragment)) < 300 else []
+        if any(n < 2000 or n > 2099 or n % 1 for c in strip
+               for n in _numbers(c)) or not strip:
+            return []
+        found = strip + found
+        if any(_YEAR.search(t) for c in strip for *_x, t in c):
+            break
+    else:
+        return []
+    # years stand over the figures in order, whatever the cell widths
+    under = next((at for cells in rows if (at := [
+        (a, b) for a, b, t in cells if number(t) is not None])), [])
+    out = []
+    for cells in found:
+        years = [c for c in cells if re.match(r"20\d\d\b", c[2])]
+        if years and len(years) == len(under):
+            place = dict(zip(years, under))
+            cells = [(*place[c], c[2]) if c in place else c for c in cells]
+        out.append(cells)
     return out
 
 
@@ -373,7 +418,7 @@ _AZN = {"Oncology": r"oncology",
             r"v&i|id|infectious disease|vaccines (&|and) immune therapies",
         "Rare Disease": r"rare disease",
         "Other Medicines": r"other medicines"}
-_AZN_TOTAL = r"(total|product) revenue|total"
+_AZN_TOTAL = r"(total|product) revenue|total( medicines)?"
 
 
 def _azn_name(label: str) -> str:
@@ -408,7 +453,7 @@ def _percent(cells: list[tuple], head: tuple) -> float | None:
 def astrazeneca(page: str) -> dict:
     out = _Reading()
     wanted = (r"Oncology", r"Rare Disease", r"CER", r"% ?Total")
-    for rows in grids(page, *wanted):
+    for rows in grids(page, *wanted, strips=True):
         columns = _azn_columns(rows)
         if not columns or any("Tagrisso" in t for c in rows for *_x, t in c):
             continue
@@ -432,7 +477,7 @@ def astrazeneca(page: str) -> dict:
                     **{u: _percent(c, rate) for u, c in areas.items()},
                     TOTAL: _percent(total, rate)})
         break
-    for rows in grids(page, *wanted, r"Tagrisso", r"Farxiga"):
+    for rows in grids(page, *wanted, r"Tagrisso", r"Farxiga", strips=True):
         columns = _azn_columns(rows)
         if not columns:
             continue

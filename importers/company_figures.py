@@ -13,6 +13,7 @@ from datetime import date
 
 from core import companies as co
 from core import company_figures as cf
+from core import company_tables as tables
 from core import edgar
 from core.repo import company_units as repo
 from core.unit_history import EXPLAINED, REVENUE, TOTAL, Book
@@ -36,6 +37,7 @@ def _agrees(company: dict, period: str, reading: dict) -> list[str]:
 
 def _keep(company: dict, reading: dict, title: str, period: str, filed: str,
           ref: str, url: str | None) -> None:
+    repo.drop_waiting(company["id"], ref)
     repo.add_reading(company["id"], "figures", title, period, filed,
                      reading["rows"], ref=ref, url=url,
                      structure=reading["structure"],
@@ -49,6 +51,7 @@ def read_new(sec: edgar.Sec, company: dict, cik: int, found: list[dict],
     """Returns (how many wait for review, problems)."""
     known = repo.known_refs(company["id"])
     if company["id"] in cf.PAGES:
+        known -= repo.to_read_again(company["id"], tables.CHANGED)
         return _pages(sec, company, cik, found, results, known, say, today)
     month, since = company["year_end_month"], co.history_start(today)
     todo = [f for f in found if f["form"] in ("10-K", "10-Q")
@@ -107,7 +110,8 @@ def _pages(sec, company, cik, found, results, known, say, today):
         title = f"{'Financial report' if late else 'Results'} {label}"
         reading, url, filed = got or (
             {"structure": "", "rows": [], "notes": [],
-             "problems": ["no statements recognised"]}, None, day)
+             "problems": ["no statements recognised"]},
+            finder.looked_at, day)
         _keep(company, reading, title, period, filed, f"figures {period}",
               url)
         added += 1

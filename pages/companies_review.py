@@ -249,7 +249,8 @@ def _book(c: dict, k: Kind, waiting: list[int] | None = None) -> Book:
 
 def _option(r: dict, k: Kind) -> dict:
     link = html.A(r["title"], href=r["url"], target="_blank", rel="noopener",
-                  className="co-doc") if r["url"] else r["title"]
+                  className="co-doc") if r["url"] else \
+        html.Span(r["title"], style={"marginRight": "12px"})
     if not r["structure"]:
         ok = cui.chip("Not read", theme.SLATE,
                       "No figures were recognised in it; type them below, or "

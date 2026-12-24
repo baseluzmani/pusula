@@ -41,6 +41,7 @@ class Finder:
                  found: list[dict]):
         self.sec, self.c, self.cik, self.found = sec, company, cik, found
         self.docs = repo.documents(company["id"])
+        self.looked_at = None       # address of the first page last tried
 
     def _saved(self, period: str, types: tuple) -> list[tuple]:
         """(page, address, filed) of files already saved for the quarter."""
@@ -74,11 +75,12 @@ class Finder:
         """(reading, address, filed) from the first page that ``read`` finds
         nothing wrong with; failing that, the best that was found; None if
         nothing."""
-        best = None
+        best, self.looked_at = None, None
         kinds = ("Release",) if self.c["id"] == "freeport" else ("Report",)
         for source in (self._saved(period, kinds),
                        self._remote(filings, SMALLEST)):
             for page, url, filed in source:
+                self.looked_at = self.looked_at or url
                 got = read(page)
                 if got["rows"] and not got["problems"]:
                     return got, url, filed
@@ -121,7 +123,7 @@ def read_new(sec: edgar.Sec, company: dict, cik: int, found: list[dict],
     layout = units.LAYOUTS.get(cid)
     if layout is None or not layout.tables:
         return 0, []
-    known = urepo.known_refs(cid)
+    known = urepo.known_refs(cid) - urepo.to_read_again(cid, tables.CHANGED)
     todo = [(p, f) for p, f in sorted(results.items())
             if f and f"results {p}" not in known]
     if not todo:
@@ -151,12 +153,14 @@ def read_new(sec: edgar.Sec, company: dict, cik: int, found: list[dict],
         title = f"{'Financial report' if late else 'Results'} {label}"
         reading, url, filed = got or (
             {"structure": "", "rows": [], "notes": [],
-             "problems": ["no unit table recognised"]}, None, day)
+             "problems": ["no unit table recognised"]},
+            finder.looked_at, day)
         if late and got:
             if usd:
                 reading["rows"].append(tables.usd_row(period, usd))
             else:
                 reading["notes"].append("US dollar revenue not found")
+        urepo.drop_waiting(cid, f"results {period}")
         waiting = [r["id"] for r in urepo.readings(cid, "waiting")]
         book = Book(urepo.values(cid, waiting), month)
         urepo.add_reading(

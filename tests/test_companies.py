@@ -27,8 +27,9 @@ TODAY = date(2026, 12, 24)
 
 @pytest.fixture
 def book(tmp_path, monkeypatch):
-    from core import estimates
+    from core import company_tables, estimates
     monkeypatch.setattr(estimates, "fetch", lambda company, symbol: ({}, []))
+    monkeypatch.setattr(company_tables, "CHANGED", "2000")
     path = tmp_path / "funds.db"
     con = sqlite3.connect(path)
     con.executescript("""
