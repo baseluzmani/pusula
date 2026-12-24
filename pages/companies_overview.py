@@ -18,6 +18,7 @@ from core import background, config, theme
 from core import finance as fin
 from core import valuation as val
 from core.repo import companies as repo
+from core.repo import company_units as urepo
 from core.repo import portfolio
 from ui import companies as cui
 from ui import tools as tui
@@ -48,6 +49,9 @@ def render():
             html.Div(tui.message("A check is running - following it below.")
                      if running else None, id="co-msg"),
             tui.log_box("co-log"),
+            html.Button("Show full log", id="co-log-all", n_clicks=0,
+                        className="co-small",
+                        style={"display": "none", "marginTop": "8px"}),
             html.Div(id="co-list", style={"marginTop": "14px"}),
         ]), help_key="companies.overview.list"),
 
@@ -114,10 +118,24 @@ def _status(c: dict, upcoming: dict | None, new: int, held: bool,
     return cui.chip("Up to date", theme.POSITIVE)
 
 
+def _with_figures(status, c: dict, waiting: int):
+    """The status, and a button when unit figures wait to be confirmed. It
+    takes the place of "Up to date"."""
+    if not waiting:
+        return status
+    button = html.Button("Figures to confirm", n_clicks=0,
+                         id={"type": "co-open-units", "id": c["id"]},
+                         className="co-chip-btn",
+                         title="Open them on Business units")
+    return button if status.children == "Up to date" else \
+        html.Span([status, " ", button])
+
+
 def rows(today: date | None = None) -> list[dict]:
     """The figures behind the list, active companies first."""
     now = (today or date.today()).isoformat()
     values, docs, events = _values(), repo.documents(), repo.events()
+    waiting = urepo.waiting_counts()
     out = []
     for c in repo.companies():
         own = [e for e in events if e["company"] == c["id"]]
@@ -129,6 +147,7 @@ def rows(today: date | None = None) -> list[dict]:
                     if ahead else None,
                     "files": len(mine),
                     "new": sum(1 for d in mine if not d["seen"]),
+                    "waiting": waiting.get(c["id"], 0),
                     "value": values.get(c["fund_id"]),
                     "today": now})
     return out
@@ -151,7 +170,8 @@ def _list(_refresh):
             cui.label(last["period_end"], c) if last else "—",
             cui.day(last["event_date"]) if last else "—",
             when, r["files"],
-            _status(c, ahead, r["new"], r["value"] is not None, r["today"]),
+            _with_figures(_status(c, ahead, r["new"], r["value"] is not None,
+                                  r["today"]), c, r["waiting"]),
             theme.money(r["value"]) if r["value"] is not None else "—",
         ])
     parts = [cui.table(["Company", "Latest", "Reported", "Next results",
@@ -180,11 +200,13 @@ def _list(_refresh):
 
 @callback(Output(cui.STORE, "data"), Output("co-tabs", "value"),
           Input({"type": "co-open", "id": ALL}, "n_clicks"),
+          Input({"type": "co-open-units", "id": ALL}, "n_clicks"),
           prevent_initial_call=True)
-def _open(clicks):
-    if not ctx.triggered_id or not any(clicks or []):
+def _open(names, chips):
+    if not ctx.triggered_id or not any([*(names or []), *(chips or [])]):
         return no_update, no_update
-    return ctx.triggered_id["id"], "Documents"
+    return (ctx.triggered_id["id"], "Business units"
+            if ctx.triggered_id["type"] == "co-open-units" else "Documents")
 
 
 # --- checking ----------------------------------------------------------------
@@ -218,6 +240,23 @@ def _poll(_n, job, style, refresh):
     if not finished:
         return text, style, False, tui.message(msg), no_update
     return text, style, True, tui.message(msg, ok), (refresh or 0) + 1
+
+
+@callback(Output("co-log-all", "style"), Input("co-poll", "disabled"),
+          Input("co-job", "data"), State("co-log-all", "style"))
+def _offer_full(idle, job, style):
+    """The box shows the last lines; offer the rest once the run is over."""
+    shown = bool(idle and job and job.get("log"))
+    return {**(style or {}), "display": "inline-block" if shown else "none"}
+
+
+@callback(Output("co-log", "children", allow_duplicate=True),
+          Input("co-log-all", "n_clicks"), State("co-job", "data"),
+          prevent_initial_call=True)
+def _full_log(n, job):
+    if not n or not job:
+        return no_update
+    return background.status(job["log"], tail=100_000)["text"]
 
 
 # --- adding and changing -----------------------------------------------------

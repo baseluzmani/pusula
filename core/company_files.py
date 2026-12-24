@@ -103,6 +103,15 @@ def unwrap(text: str) -> str:
     return text
 
 
+_SCRIPT = re.compile(rb"<script\b[^>]*>.*?</script\s*>", re.I | re.S)
+
+
+def without_scripts(data: bytes) -> bytes:
+    """The SEC puts a script of its own in every page it serves. It never
+    ran here, but a browser saving the page would fetch it."""
+    return _SCRIPT.sub(b"", data)
+
+
 def picture_names(text: str) -> list[str]:
     return list(dict.fromkeys(m.group(3) for m in _IMG.finditer(text)))
 
@@ -233,9 +242,11 @@ def link(doc_id: int) -> str:
 
 def register(server) -> None:
     """Add the address that opens a saved file to the web server (app.py)."""
+    from io import BytesIO
+
     from flask import Response, send_file
 
-    def open_file(doc_id: int):
+    def open_file(doc_id: int, save: bool = False):
         doc = repo.document(doc_id)
         full = file_path(doc)
         if full is None:
@@ -244,9 +255,11 @@ def register(server) -> None:
         ext = full.suffix.lstrip(".")
         name = doc["title"] if doc["title"].lower().endswith("." + ext) \
             else f"{doc['company']} {doc['period_end']} {doc['title']}.{ext}"
-        response = send_file(full, mimetype=MIME.get(ext,
+        body = BytesIO(without_scripts(full.read_bytes())) \
+            if ext == "html" else full
+        response = send_file(body, mimetype=MIME.get(ext,
                                                      "application/octet-stream"),
-                             as_attachment=ext not in SHOWN,
+                             as_attachment=save or ext not in SHOWN,
                              download_name=name)
         response.headers["X-Content-Type-Options"] = "nosniff"
         if ext == "html":
@@ -254,4 +267,21 @@ def register(server) -> None:
         repo.mark_seen(doc_id)
         return response
 
+    def save_file(doc_id: int):
+        return open_file(doc_id, save=True)
+
+    def save_pdf(doc_id: int):
+        from core import company_pdf
+        doc, made = repo.document(doc_id), company_pdf.path(doc_id)
+        if not doc or not made.is_file():
+            return Response("The PDF is no longer there - press PDF again.",
+                            status=404, mimetype="text/plain")
+        return send_file(made, mimetype=MIME["pdf"], as_attachment=True,
+                         download_name=f"{doc['company']}_{doc['period_end']}_"
+                                       f"{co.slug(doc['title'])}.pdf")
+
     server.add_url_rule(f"{ROUTE}<int:doc_id>", "company_file", open_file)
+    server.add_url_rule(f"{ROUTE}<int:doc_id>/save", "company_file_save",
+                        save_file)
+    server.add_url_rule(f"{ROUTE}<int:doc_id>/pdf", "company_file_pdf",
+                        save_pdf)

@@ -6,7 +6,7 @@ The single stocks you hold, from what the companies publish themselves: their re
 
 Every company you follow, its latest quarter, its next results and whether anything is new.
 
-Click a company to open its documents. "New" means documents that arrived since the first check and that you have not opened yet. Nothing here runs on a schedule, so the page is as fresh as your last check.
+Click a company to open its documents, or "Figures to confirm" to check its business units. "New" means documents that arrived since the first check and that you have not opened yet. Nothing here runs on a schedule, so the page is as fresh as your last check.
 
 ### Companies {#list}
 
@@ -32,6 +32,32 @@ Pick a company, correct the date if needed, and save it once the company has ann
 
 The last three years. First day is the price move from the last close before the results to the first close after them; 5 days runs to the fifth trading day. Both are in the share's own currency. A dash means Pusula has no price for that date, or the time of day is not known.
 
+## Business units
+
+The parts of one company: how big each is, how fast it grows and, where the company says, what it earns.
+
+Figures come from the company's own quarterly and annual reports and are used only after you confirm them. For now this covers Microsoft, Alphabet, S&P Global, Netflix and Newmont.
+
+### Figures to confirm {#review}
+
+What the last check read and you have not saved yet. "Adds up" means the units match the company's own total. Look over the grid, correct a cell if needed, then save the ticked ones. A source that does not add up starts unticked. Discard drops a source; it can be read again later.
+
+### Business units {#table}
+
+One quarter, or the twelve months up to it. Share is the unit's part of all units together. Growth compares with the same quarter a year earlier; Growth, 12 m compares the last twelve months with the twelve before. Not allocated is what the company keeps outside its units, such as head office costs. A small "c" marks a figure worked out from year-to-date numbers, usually the fourth quarter, and "t" one you typed.
+
+### Size over time {#size}
+
+Revenue of each unit by quarter. Units beyond the eight largest are added together as Other. When a company regroups its units, the new ones start a new chart and the earlier ones stay under Units at the top.
+
+### Growth over time {#growth}
+
+Each unit's revenue against the same quarter a year earlier. Click a name to hide or show its line.
+
+### Type or correct figures {#typing}
+
+The saved figures as a grid, with an empty column for the newest quarter if it is missing. What you type is kept beside the company's figure and is the one shown, until the company publishes that quarter again in a later report.
+
 ## Documents
 
 One company's reports, releases and slides, opened with a click.
@@ -46,7 +72,7 @@ For slides, data packs and transcripts, which most companies keep on websites th
 
 ### Files {#files}
 
-Everything saved for this company. Text turns a file into text you can paste into Claude. Deleting a filing keeps it from coming back; the button at the bottom lets the next check download it again. A file you uploaded cannot be brought back.
+Everything saved for this company. Text turns a file into text you can paste into Claude. PDF makes a PDF copy and sends it to your Downloads, which takes a few seconds; files that are not web pages have Download instead. Deleting a filing keeps it from coming back; the button at the bottom lets the next check download it again. A file you uploaded cannot be brought back.
 
 ### Text {#text}
 

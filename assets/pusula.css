@@ -846,6 +846,104 @@ select {
   color: #A63A34;
 }
 
+a.co-small {
+  text-decoration: none;
+  display: inline-block;
+}
+
+.co-chosen {
+  background: #FFF9E8;
+}
+
+.co-chip-btn {
+  border: none;
+  border-radius: 9px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--needle);
+  background: #B8860F1F;
+  cursor: pointer;
+}
+
+.co-chip-btn:hover {
+  background: #B8860F33;
+}
+
+.co-charts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 18px;
+}
+
+.co-charts > div {
+  min-width: 0;
+}
+
+@media (max-width: 1100px) {
+  .co-charts {
+    grid-template-columns: 1fr;
+  }
+}
+
+.co-mark {
+  margin-left: 4px;
+  font-size: 10px;
+  color: var(--slate);
+  cursor: help;
+}
+
+.co-subhead {
+  margin: 22px 0 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.co-text {
+  font-size: 13px;
+  color: var(--text);
+  margin-bottom: 10px;
+}
+
+.co-radio label {
+  margin-right: 16px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.co-radio input,
+.co-picks input {
+  margin-right: 7px;
+}
+
+.co-picks {
+  max-height: 340px;
+  overflow-y: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  padding: 4px 12px;
+}
+
+.co-picks label {
+  display: flex;
+  align-items: baseline;
+  padding: 6px 0;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.co-picks label:last-child {
+  border-bottom: none;
+}
+
+.co-pick-note {
+  font-size: 12px;
+  color: var(--slate);
+  margin-top: 2px;
+}
+
 @media (max-width: 720px) {
   .co-wide {
     display: none;
@@ -864,5 +962,13 @@ select {
 
   .co-small {
     padding: 9px 12px;
+  }
+
+  .co-file {
+    flex-wrap: wrap;
+  }
+
+  .co-chip-btn {
+    padding: 7px 10px;
   }
 }

@@ -21,6 +21,10 @@ NEUTRAL    = "#98A1B3"
 # --- Charts --------------------------------------------------------------
 CHART_HELD  = "#2A78D6"   # marks for positions you hold
 CHART_OTHER = NEUTRAL     # marks for everything else in the universe
+# Eight colours for named series, in this order; neighbours stay apart for
+# colour-blind readers. A ninth series is folded into "Other" (NEUTRAL).
+SERIES = ("#257DE0", "#F47230", "#00B894", "#F2A600", "#EE7FAC", "#008A17",
+          "#6A4CE2", "#EC4647")
 CHART_ZERO  = "#CBD2DA"   # zero / reference lines
 TINT_NEAR   = "#FFF4D6"   # Monitor: a level the price is close to
 TINT_HIT    = "#FFDFA8"   # Monitor: a level the price has reached

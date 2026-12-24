@@ -1,0 +1,348 @@
+"""
+Companies -> Business units: confirming figures, and typing them.
+
+Figures read from filings wait here. The ticked ones are shown together with
+what is already saved, as one grid of quarters; nothing reaches the charts
+until Save. The same grid, over the saved figures, is used to type a quarter
+or correct one. A changed cell is stored as "typed" beside the filing's own
+figure, which is never overwritten.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+from dash import (html, dcc, callback, dash_table, Input, Output, State, ctx,
+                  no_update)
+
+from core import companies as co
+from core import theme
+from core.repo import companies as repo
+from core.repo import company_units as urepo
+from core.unit_history import (LINE, PROFIT, REVENUE, SEGMENT, TOTAL, Book)
+from ui import companies as cui
+from ui import tools as tui
+from ui.layout import card
+
+HIDE = {"display": "none"}
+NAMES = {REVENUE: "Revenue", PROFIT: "Profit"}
+
+
+def panel():
+    """The messages of both cards, and the review card, hidden while nothing
+    waits."""
+    review = html.Div([
+        html.Div(id="co-rev-intro", className="co-text"),
+        dcc.Checklist(id="co-rev-pick", options=[], value=[],
+                      className="co-picks"),
+        _table_picker("co-rev-table"),
+        _grid("co-rev-grid"),
+        html.Div("In millions. Change a cell to correct it before saving.",
+                 className="yt-meta", style={"marginTop": "8px"}),
+        html.Div([tui.button("Save ticked", "co-rev-save", primary=True),
+                  tui.button("Discard ticked", "co-rev-drop")],
+                 className="tools-row", style={"marginTop": "14px"}),
+    ])
+    return html.Div([
+        html.Div(id="co-rev-msg"),
+        html.Div(card("Figures to confirm", review,
+                      help_key="companies.business-units.review"),
+                 id="co-rev-card", style=HIDE)])
+
+
+def typing():
+    """Type or correct saved figures."""
+    body = html.Div([
+        _table_picker("co-typ-table"),
+        _grid("co-typ-grid"),
+        html.Div("In millions. A changed cell is kept as typed by hand; "
+                 "clearing one changes nothing.",
+                 className="yt-meta", style={"marginTop": "8px"}),
+        html.Div([tui.button("Save changes", "co-typ-save", primary=True),
+                  tui.button("Read discarded reports again", "co-typ-again")],
+                 className="tools-row", style={"marginTop": "14px"}),
+    ], style={"marginTop": "14px"})
+    return html.Div(card("Type or correct figures", html.Details([
+        html.Summary("Open the grid", className="co-summary"), body]),
+        help_key="companies.business-units.typing"),
+        id="co-typ-card", style=HIDE)
+
+
+def _table_picker(id_):
+    return html.Div(tui.field("Table", dcc.Dropdown(
+        id=id_, clearable=False), grow=0, min_width="300px"),
+        className="tools-row", style={"margin": "12px 0"})
+
+
+def _grid(id_):
+    return dash_table.DataTable(
+        id=id_, columns=[], data=[], editable=True,
+        style_table={"overflowX": "auto"},
+        style_cell={"fontFamily": theme.FONT_NUM, "fontSize": "12px",
+                    "padding": "6px 9px", "border": "none",
+                    "borderBottom": f"1px solid {theme.LINE_SOFT}",
+                    "minWidth": "84px", "textAlign": "right"},
+        style_header={"fontFamily": theme.FONT_UI, "fontWeight": 600,
+                      "color": theme.SLATE, "backgroundColor": theme.SURFACE,
+                      "borderBottom": f"1px solid {theme.LINE}"},
+        style_cell_conditional=[
+            {"if": {"column_id": "unit"}, "textAlign": "left",
+             "fontFamily": theme.FONT_UI, "minWidth": "210px"},
+            {"if": {"column_id": "measure"}, "textAlign": "left",
+             "fontFamily": theme.FONT_UI, "color": theme.SLATE}],
+        style_data_conditional=[
+            {"if": {"filter_query": f'{{unit}} = "{TOTAL}"'},
+             "fontWeight": 600}])
+
+
+# --- grids -------------------------------------------------------------------
+
+def tables(book: Book, c: dict) -> list[dict]:
+    """Every table of the book as dropdown options, the current one first."""
+    out = []
+    for i, s in enumerate(book.structures()):
+        for t in [s, *book.structures(s)]:
+            names = t.split(" | ")[-1]
+            kind = "Lines" if " | " in t else "Units"
+            periods = book.periods(t)
+            span = f"{cui.label(periods[-1], c)} to " \
+                   f"{cui.label(periods[0], c)}" if periods else ""
+            out.append({"label": f"{kind}{'' if i == 0 else ' (earlier)'}"
+                                 f", {span}", "value": t, "title": names})
+    return out
+
+
+def grid(book: Book, structure: str, c: dict,
+         extra: str | None = None) -> tuple[list, list]:
+    """(columns, rows): quarters newest first; ``extra`` adds an empty one."""
+    periods = book.periods(structure)
+    if extra and extra not in periods:
+        periods = sorted([extra, *periods], reverse=True)
+    columns = [{"name": "", "id": "measure", "editable": False},
+               {"name": "Unit", "id": "unit", "editable": False}]
+    columns += [{"name": cui.label(p, c), "id": p, "type": "numeric",
+                 "format": {"specifier": ",.0f"}} for p in periods]
+    rows = []
+    for measure in (REVENUE, PROFIT):
+        if not book.has(structure, measure):
+            continue
+        for unit in [*book.units(structure), TOTAL]:
+            row = {"measure": NAMES[measure], "unit": unit}
+            for p in periods:
+                v = book.value(structure, unit, measure, p)
+                row[p] = None if v is None else round(v, 1)
+            rows.append(row)
+    return columns, rows
+
+
+def changes(before: list[dict], after: list[dict],
+            structure: str) -> list[dict]:
+    """Cells that differ, as figures to store. Blank cells are ignored."""
+    kinds = {v: k for k, v in NAMES.items()}
+    old = {(r["measure"], r["unit"]): r for r in before}
+    out = []
+    for r in after or []:
+        was = old.get((r.get("measure"), r.get("unit")))
+        for period in (was or {}):
+            if period in ("measure", "unit"):
+                continue
+            try:
+                value = float(r.get(period))
+            except (TypeError, ValueError):
+                continue
+            if was[period] is None or abs(value - was[period]) > 0.04:
+                out.append({"grp": LINE if " | " in structure else SEGMENT,
+                            "structure": structure, "unit": r["unit"],
+                            "measure": kinds[r["measure"]],
+                            "period_end": period, "months": 3,
+                            "value": value})
+    return out
+
+
+def slip(before: list[dict], typed: list[dict], c: dict) -> str | None:
+    """A typed figure far outside anything in the table is a typing slip
+    (76795 with 76000 added to its end), so it is not saved."""
+    known = [abs(v) for r in before for k, v in r.items()
+             if k not in ("measure", "unit") and v is not None]
+    if not known:
+        return None
+    for t in typed:
+        if abs(t["value"]) > 3 * max(known):
+            return (f"{t['unit']} {cui.label(t['period_end'], c)} is "
+                    f"{t['value']:,.0f} million, far above anything in this "
+                    "table. Nothing was saved - correct that cell first.")
+    return None
+
+
+def _latest(c: dict) -> str:
+    return co.period_of(date.today(), c["year_end_month"])
+
+
+def _book(c: dict, waiting: list[int] | None = None) -> Book:
+    return Book(urepo.values(c["id"], waiting), c["year_end_month"])
+
+
+# --- what waits --------------------------------------------------------------
+
+def _option(r: dict) -> dict:
+    link = html.A(r["title"], href=r["url"], target="_blank", rel="noopener",
+                  className="co-doc") if r["url"] else r["title"]
+    ok = cui.chip("Adds up", theme.POSITIVE) if not r["problems"] else \
+        cui.chip("Does not add up", theme.NEGATIVE)
+    more = [html.Div(t, className="co-pick-note")
+            for t in [*r["problems"][:4], *r["notes"][:4]]]
+    hidden = len(r["problems"][4:]) + len(r["notes"][4:])
+    if hidden:
+        more.append(html.Div(f"and {hidden} more", className="co-pick-note"))
+    return {"label": html.Span([link, ok, *more]), "value": r["id"]}
+
+
+@callback(Output("co-rev-card", "style"), Output("co-rev-intro", "children"),
+          Output("co-rev-pick", "options"), Output("co-rev-pick", "value"),
+          Output("co-typ-card", "style"),
+          Input("co-unit-company", "value"), Input("co-unit-refresh", "data"))
+def _waiting(company_id, _refresh):
+    c = repo.company(company_id)
+    if not c:
+        return HIDE, None, [], [], HIDE
+    got = urepo.readings(c["id"], "waiting")
+    typed = {} if urepo.values(c["id"]) or \
+        urepo.readings(c["id"], "discarded") else HIDE
+    if not got:
+        return HIDE, None, [], [], typed
+    bad = sum(1 for r in got if r["problems"])
+    intro = f"{len(got)} source{'s' if len(got) > 1 else ''} read. " + (
+        "All add up to the company's own totals. " if not bad else
+        f"{bad} left unticked because the units do not add up to the "
+        "company's own total. ") + "Look over the grid, then save."
+    return ({}, intro, [_option(r) for r in got],
+            [r["id"] for r in got if not r["problems"]], typed)
+
+
+@callback(Output("co-rev-table", "options"), Output("co-rev-table", "value"),
+          Input("co-rev-pick", "value"), State("co-unit-company", "value"),
+          State("co-rev-table", "value"))
+def _review_tables(ticked, company_id, now):
+    c = repo.company(company_id)
+    if not c or not ticked:
+        return [], None
+    options = tables(_book(c, ticked), c)
+    values = [o["value"] for o in options]
+    return options, now if now in values else (values or [None])[0]
+
+
+@callback(Output("co-rev-grid", "columns"), Output("co-rev-grid", "data"),
+          Input("co-rev-table", "value"), Input("co-rev-pick", "value"),
+          State("co-unit-company", "value"))
+def _review_grid(structure, ticked, company_id):
+    c = repo.company(company_id)
+    if not (c and structure and ticked):
+        return [], []
+    return grid(_book(c, ticked), structure, c)
+
+
+@callback(Output("co-rev-msg", "children"),
+          Output("co-unit-refresh", "data", allow_duplicate=True),
+          Input("co-rev-save", "n_clicks"), Input("co-rev-drop", "n_clicks"),
+          State("co-rev-pick", "value"), State("co-rev-table", "value"),
+          State("co-rev-grid", "data"), State("co-unit-company", "value"),
+          State("co-unit-refresh", "data"), prevent_initial_call=True)
+def _decide(save, drop, ticked, structure, edited, company_id, refresh):
+    if not (save or drop):
+        return no_update, no_update
+    c = repo.company(company_id)
+    if not c or not ticked:
+        return _said("Tick at least one first.", ok=False), no_update
+    if ctx.triggered_id == "co-rev-drop":
+        n = urepo.decide(c["id"], ticked, "discarded")
+        return _said(f"{n} discarded. They can be read again from the "
+                           "grid below."), (refresh or 0) + 1
+    before = grid(_book(c, ticked), structure, c)[1] if structure else []
+    typed = changes(before, edited, structure) if structure else []
+    if wrong := slip(before, typed, c):
+        return _said(wrong, ok=False), no_update
+    n = urepo.decide(c["id"], ticked, "saved")
+    if typed:
+        urepo.save_typed(c["id"], typed)
+    more = f", with {len(typed)} figure(s) typed by you" if typed else ""
+    return _said(f"{n} saved{more}."), (refresh or 0) + 1
+
+
+@callback(Output("co-rev-msg", "children", allow_duplicate=True),
+          Input("co-unit-company", "value"), prevent_initial_call=True)
+def _clear(_company):
+    return None
+
+
+# --- typing ------------------------------------------------------------------
+
+@callback(Output("co-typ-table", "options"), Output("co-typ-table", "value"),
+          Input("co-unit-company", "value"), Input("co-unit-refresh", "data"),
+          State("co-typ-table", "value"))
+def _typing_tables(company_id, _refresh, now):
+    c = repo.company(company_id)
+    options = tables(_book(c), c) if c else []
+    values = [o["value"] for o in options]
+    return options, now if now in values else (values or [None])[0]
+
+
+@callback(Output("co-typ-grid", "columns"), Output("co-typ-grid", "data"),
+          Input("co-typ-table", "value"), Input("co-unit-refresh", "data"),
+          State("co-unit-company", "value"))
+def _typing_grid(structure, _refresh, company_id):
+    c = repo.company(company_id)
+    if not (c and structure):
+        return [], []
+    return grid(_book(c), structure, c, _latest(c))
+
+
+@callback(Output("co-rev-msg", "children", allow_duplicate=True),
+          Output("co-unit-refresh", "data", allow_duplicate=True),
+          Input("co-typ-save", "n_clicks"), Input("co-typ-again", "n_clicks"),
+          State("co-typ-table", "value"), State("co-typ-grid", "data"),
+          State("co-unit-company", "value"), State("co-unit-refresh", "data"),
+          prevent_initial_call=True)
+def _type(save, again, structure, edited, company_id, refresh):
+    if not (save or again):
+        return no_update, no_update
+    c = repo.company(company_id)
+    if not c:
+        return no_update, no_update
+    if ctx.triggered_id == "co-typ-again":
+        n = urepo.forget(c["id"])
+        return (_said(f"{n} will be read again at the next Check for "
+                            "new." if n else "Nothing was discarded."),
+                (refresh or 0) + 1)
+    if not structure:
+        return _said("There is no table to change yet.", ok=False), \
+            no_update
+    before = grid(_book(c), structure, c, _latest(c))[1]
+    typed = changes(before, edited, structure)
+    if wrong := slip(before, typed, c):
+        return _said(wrong, ok=False), no_update
+    if not typed:
+        return _said("Nothing was changed.", ok=False), no_update
+    urepo.save_typed(c["id"], typed)
+    return (_said(f"{len(typed)} figure(s) saved. " +
+                        _gaps(_book(c), typed, c)), (refresh or 0) + 1)
+
+
+def _said(text, ok=True):
+    return html.Div(tui.message(text, ok), style={"marginBottom": "16px"})
+
+
+def _gaps(book: Book, typed: list[dict], c: dict) -> str:
+    """What the changed quarters leave unallocated, so a slip shows."""
+    out = []
+    for p, m, s in sorted({(t["period_end"], t["measure"], t["structure"])
+                           for t in typed}, reverse=True)[:4]:
+        total = book.value(s, TOTAL, m, p)
+        known = [v for u in book.units(s)
+                 if (v := book.value(s, u, m, p)) is not None]
+        if total is None or not known:
+            continue
+        gap = total - sum(known)
+        out.append(f"{cui.label(p, c)} {m}: units add up to {sum(known):,.0f}"
+                   f" of {total:,.0f}" + ("." if abs(gap) < 2 else
+                                          f", {gap:+,.0f} not allocated."))
+    return " ".join(out)

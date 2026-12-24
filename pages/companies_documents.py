@@ -5,7 +5,8 @@ Companies -> Documents: one company's saved files.
                           new tab (core.company_files serves it by id)
     Add a document        upload a file, or paste the link of a PDF or Excel
                           file; for slides, data packs and transcripts
-    Files                 every file, with Text (for Claude) and Delete
+    Files                 every file, with Text (for Claude), PDF or Download,
+                          and Delete
     Text                  the chosen file as text; made in the background by
                           scripts/company_text.py the first time, then saved
 """
@@ -15,10 +16,10 @@ from __future__ import annotations
 import base64
 from datetime import date
 
-from dash import (html, dcc, callback, Input, Output, State, ALL, ctx,
-                  no_update)
+from dash import (html, dcc, callback, clientside_callback, Input, Output,
+                  State, ALL, ctx, no_update)
 
-from core import background, company_text, theme
+from core import background, company_pdf, company_text, theme
 from core import companies as co
 from core import company_files as files
 from core.repo import companies as repo
@@ -27,9 +28,10 @@ from ui import tools as tui
 from ui.layout import card
 
 JOB = "company_text"
+PDF_JOB = "company_pdf"
 
 
-def render():
+def render(company_id=None):
     everyone = repo.companies(active=None)
     names = [{"label": c["name"] + ("" if c["active"] else " (archived)"),
               "value": c["id"]} for c in everyone]
@@ -38,12 +40,17 @@ def render():
         dcc.Store(id="co-text-job"),
         dcc.Store(id="co-text-doc"),
         dcc.Store(id="co-del-doc"),
+        dcc.Store(id="co-pdf-job"),
+        dcc.Store(id="co-pdf-ready"),
+        dcc.Interval(id="co-pdf-poll", interval=1000, disabled=True),
+        html.Div(id="co-scroll-sink", style={"display": "none"}),
         dcc.Interval(id="co-text-poll", interval=1500, disabled=True),
         dcc.Download(id="co-text-dl"),
         dcc.ConfirmDialog(id="co-del-ask"),
 
         html.Div(tui.field("Company", dcc.Dropdown(
             id="co-doc-company", options=names, clearable=False,
+            value=cui.start_company(company_id),
             placeholder="Pick a company"), grow=0, min_width="280px"),
             className="tools-row", style={"marginBottom": "16px"}),
 
@@ -76,7 +83,8 @@ def render():
                         color=theme.NEEDLE),
         ]), help_key="companies.documents.add"),
 
-        card("Files", html.Div(id="co-files"),
+        card("Files", html.Div([html.Div(id="co-pdf-msg"),
+                                html.Div(id="co-files")]),
              help_key="companies.documents.files"),
 
         html.Div(card("Text", html.Div([
@@ -88,21 +96,14 @@ def render():
 
 # --- which company -----------------------------------------------------------
 
-@callback(Output("co-doc-company", "value"), Input(cui.STORE, "data"),
-          State("co-doc-company", "value"))
-def _from_store(stored, shown):
-    """The company picked elsewhere, or the first one."""
-    if stored and repo.company(stored):
-        return stored if stored != shown else no_update
-    first = repo.companies()
-    return first[0]["id"] if first and not shown else no_update
-
-
 @callback(Output(cui.STORE, "data", allow_duplicate=True),
-          Input("co-doc-company", "value"), State(cui.STORE, "data"),
-          prevent_initial_call=True)
-def _to_store(shown, stored):
-    return shown if shown and shown != stored else no_update
+          Input("co-doc-company", "value"), prevent_initial_call=True)
+def _remember(shown):
+    return shown or no_update
+
+
+def _is_page(d: dict) -> bool:
+    return (d["path"] or "").endswith(".html")
 
 
 # --- the grid and the list -----------------------------------------------------
@@ -165,10 +166,16 @@ def _show(company_id, _refresh, period):
                             n_clicks=0, className="co-small",
                             title="Show as text to paste into Claude")
                 if company_text.readable(d) else None,
+                html.Button("PDF", id={"type": "co-pdf", "id": d["id"]},
+                            n_clicks=0, className="co-small",
+                            title="Save as PDF to Downloads")
+                if _is_page(d) else
+                html.A("Download", href=files.link(d["id"]) + "/save",
+                       className="co-small", title="Save to Downloads"),
                 html.Button("Delete", id={"type": "co-del", "id": d["id"]},
                             n_clicks=0, className="co-small co-danger"),
             ], className="co-file-buttons"),
-        ], className="co-file"))
+        ], className="co-file", id={"type": "co-row", "id": d["id"]}))
     listing = [html.Div(rows) if rows else tui.empty(
         "Nothing saved yet. Press Check for new on Overview, or add a "
         "document above.")]
@@ -311,7 +318,8 @@ def _show_text(doc_id, job, _n):
              f"{doc['title']}")
     return (tui.text_panel("co-txt", title, f"{words:,} words · "
                            f"~{tokens(words):,} tokens", text,
-                           href=files.link(doc["id"]), delete=False),
+                           href=files.link(doc["id"]), delete=False,
+                           download="Download text"),
             None, True)
 
 
@@ -324,3 +332,77 @@ def _download(n, doc_id):
         return no_update
     return dcc.send_string(text, f"{doc['company']}_{doc['period_end']}_"
                                  f"{co.slug(doc['title'])}.md")
+
+
+@callback(Output({"type": "co-row", "id": ALL}, "className"),
+          Input("co-text-doc", "data"), Input("co-files", "children"),
+          State({"type": "co-row", "id": ALL}, "id"))
+def _mark(doc_id, _files, rows):
+    return ["co-file co-chosen" if r["id"] == doc_id else "co-file"
+            for r in rows]
+
+
+# The text opens at the bottom of the page: go there when it is asked for.
+clientside_callback(
+    """function (doc) {
+        if (doc) {
+            setTimeout(function () {
+                var el = document.getElementById("co-text-card");
+                if (el) { el.scrollIntoView({behavior: "smooth"}); }
+            }, 150);
+        }
+        return "";
+    }""",
+    Output("co-scroll-sink", "children"), Input("co-text-doc", "data"),
+    prevent_initial_call=True)
+
+
+# --- PDF ---------------------------------------------------------------------
+
+@callback(Output("co-pdf-job", "data"), Output("co-pdf-poll", "disabled"),
+          Output("co-pdf-msg", "children"),
+          Input({"type": "co-pdf", "id": ALL}, "n_clicks"),
+          prevent_initial_call=True)
+def _want_pdf(clicks):
+    if not ctx.triggered_id or not any(clicks or []):
+        return no_update, no_update, no_update
+    doc_id = ctx.triggered_id["id"]
+    if not company_pdf.browser():
+        return None, True, tui.message(company_pdf.NEEDS, ok=False)
+    job = f"{PDF_JOB}_{doc_id}"
+    log = background.busy(job) or background.start(
+        ["scripts/company_pdf.py", str(doc_id)], job)
+    return ({"log": log, "doc": doc_id}, False,
+            tui.message("Making the PDF - it goes to your Downloads when "
+                        "ready…"))
+
+
+@callback(Output("co-pdf-ready", "data"),
+          Output("co-pdf-poll", "disabled", allow_duplicate=True),
+          Output("co-pdf-msg", "children", allow_duplicate=True),
+          Input("co-pdf-poll", "n_intervals"), State("co-pdf-job", "data"),
+          prevent_initial_call=True)
+def _pdf_poll(_n, job):
+    got = tui.poll_result(job, None)
+    if got is None:
+        return no_update, True, no_update
+    text, _style, finished, ok, said = got
+    if not finished:
+        return no_update, False, no_update
+    lines = [ln for ln in text.splitlines()
+             if ln.strip() and not ln.startswith("==")]
+    if not ok:
+        return no_update, True, tui.message(lines[-1] if lines else said,
+                                            ok=False)
+    return ({"url": files.link(job["doc"]) + "/pdf", "log": job["log"]}, True,
+            tui.message(f"PDF ready ({lines[-1]}) - see your Downloads."))
+
+
+# An address that is sent as a file downloads without leaving the page.
+clientside_callback(
+    """function (ready) {
+        if (ready) { window.location.href = ready.url; }
+        return "";
+    }""",
+    Output("co-scroll-sink", "title"), Input("co-pdf-ready", "data"),
+    prevent_initial_call=True)

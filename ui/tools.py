@@ -105,7 +105,7 @@ def empty(text):
 
 
 def text_panel(prefix: str, title, meta: str, text: str, href=None,
-               delete=True):
+               delete=True, download="Download"):
     """Title, a stats line, Copy / Download / Delete, and the text in a
     read-only box. Ids: <prefix>-copy, -dl-btn, -del, -text. Copy works in
     the click itself (assets/tools.js), so it needs no callback."""
@@ -116,7 +116,7 @@ def text_panel(prefix: str, title, meta: str, text: str, href=None,
     buttons = [button("Copy", f"{prefix}-copy", primary=True,
                       className="copy-btn",
                       **{"data-target": f"{prefix}-text"}),
-               button("Download", f"{prefix}-dl-btn")]
+               button(download, f"{prefix}-dl-btn")]
     if delete:
         buttons.append(button("Delete", f"{prefix}-del", danger=True))
     return html.Div([

@@ -122,6 +122,13 @@ def pages(sec: Sec, cik: int, accession: str) -> list[str]:
     return out
 
 
+def data_file(sec: Sec, cik: int, accession: str) -> str | None:
+    """Name of the filing's tagged data: every figure of the report as XML."""
+    listing = sec.json(folder_url(cik, accession) + "index.json")
+    return next((item["name"] for item in listing["directory"]["item"]
+                 if re.fullmatch(r"[\w.\-]+_htm\.xml", item["name"])), None)
+
+
 def find_cik(sec: Sec, symbol: str) -> int | None:
     """The SEC's number for a US ticker, e.g. NVDA."""
     want = str(symbol).upper().split(".")[0]

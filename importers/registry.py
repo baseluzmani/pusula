@@ -163,7 +163,8 @@ REGISTRY: list[Importer] = [
         label="Company filings and earnings dates",
         mode="manual",
         source="SEC (sec.gov) for filings, Yahoo for earnings dates",
-        target_tables=["co_company", "co_document", "co_event"],
+        target_tables=["co_company", "co_document", "co_event",
+                       "co_reading", "co_unit_value"],
         description=("New reports, results releases and slides for the "
                      "companies on the Companies page, and their earnings "
                      "dates. The same as Check for new there."),

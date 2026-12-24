@@ -21,6 +21,15 @@ CHIP = {"display": "inline-block", "padding": "1px 8px", "borderRadius": "9px",
         "fontSize": "11px", "fontWeight": 600, "whiteSpace": "nowrap"}
 
 
+def start_company(remembered: str | None) -> str | None:
+    """The company a tab opens with: the one picked last, or the first."""
+    from core.repo import companies as repo
+    if remembered and repo.company(remembered):
+        return remembered
+    first = repo.companies()
+    return first[0]["id"] if first else None
+
+
 def chip(text: str, colour: str, title: str | None = None):
     return html.Span(text, title=title, style={
         **CHIP, "color": colour, "background": f"{colour}14"})

@@ -8,6 +8,8 @@ co_document   one row per saved file. path is relative to config.COMPANY_DIR.
               not download it again
 co_event      one earnings date per company and quarter:
               estimated (Yahoo) -> confirmed (by hand) -> reported (filed)
+
+Business units are in core/repo/company_units.py.
 """
 
 from __future__ import annotations

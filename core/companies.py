@@ -74,6 +74,11 @@ def _as_date(value) -> date:
     return value if isinstance(value, date) else date.fromisoformat(str(value)[:10])
 
 
+def quarter_end_at(months: int) -> str:
+    """Quarter end for a month counted from year 0 (year * 12 + month - 1)."""
+    return _quarter_end(months // 12, months % 12 + 1).isoformat()
+
+
 def _quarter_end(year: int, month: int) -> date:
     return date(year, month, monthrange(year, month)[1])
 

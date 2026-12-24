@@ -235,6 +235,7 @@ class FakeSec:
             "m3/body.htm": _wrap("8-K", "body.htm", "cover"),
             "m3/ex99.htm": _wrap("EX-99.1", "x", "Fourth Quarter Results"),
             "m4/k.htm": _wrap("10-K", "k.htm", "Annual report"),
+            "m5/old.htm": _wrap("10-Q", "old.htm", "Quarterly report"),
             "s1/shellq3.htm": _wrap("6-K", "x", "FORM 6-K"),
             "s1/quarterlyexhibit992-q32026.htm": _wrap(
                 "EX-99.2", "x", "3rd quarter 2026 unaudited results " + big),
@@ -270,6 +271,8 @@ class FakeSec:
             return json.dumps({"0": {"cik_str": 1045810,
                                      "ticker": "NVDA"}}).encode()
         folder, name = url.rsplit("/", 2)[1:]
+        if name == "x_htm.xml":
+            return b"<xbrl/>"           # tagged data: test_company_units.py
         if name == "index.json":
             names = [p.split("/")[1] for p in self.pages
                      if p.startswith(folder + "/")]

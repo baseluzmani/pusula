@@ -1,0 +1,45 @@
+[
+{
+ "company": "microsoft",
+ "filed": "2026-09-02",
+ "title": "8-K of 2 Sep 2026: earlier quarters in the new structure",
+ "url": "https://www.sec.gov/Archives/edgar/data/789019/000119312526380280/",
+ "quarters": ["2024-09-30", "2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30"],
+ "revenue": {
+  "Agents and Infra": [50476, 52766, 54763, 60778, 61672, 64441, 67438, 74576],
+  "Devices and Consumer": [15109, 16866, 15303, 15663, 16001, 16832, 15448, 15431],
+  "Group": [65585, 69632, 70066, 76441, 77673, 81273, 82886, 90007]
+ },
+ "profit": {
+  "Agents and Infra": [26171, 26718, 27704, 30221, 32718, 33167, 33748, 36732],
+  "Devices and Consumer": [4381, 4935, 4296, 4102, 5243, 5108, 4650, 3871],
+  "Group": [30552, 31653, 32000, 34323, 37961, 38275, 38398, 40603]
+ },
+ "lines": {
+  "Azure": [16021, 17337, 18540, 20712, 22384, 24129, 26008, 29417],
+  "Microsoft 365 cloud": [20017, 20686, 20967, 22935, 23694, 24466, 25418, 26721],
+  "Productivity and server licensing": [8051, 8307, 8731, 10302, 8678, 8814, 8760, 11033],
+  "Search and advertising": [5159, 5773, 5437, 5802, 5942, 6393, 6065, 6435],
+  "XBOX": [5621, 6581, 5721, 5532, 5508, 5958, 5341, 4983],
+  "Industry solutions": [4459, 4544, 4579, 4835, 4894, 4994, 5165, 5292],
+  "Windows OEM and devices": [4329, 4512, 4145, 4329, 4551, 4481, 4042, 4013],
+  "Frontier and support services": [1928, 1892, 1946, 1994, 2022, 2038, 2087, 2113]
+ }
+},
+{
+ "company": "sp-global",
+ "filed": "2026-07-06",
+ "title": "Release of 6 Jul 2026: earlier quarters without Mobility (revenue only)",
+ "url": "https://s29.q4cdn.com/690959130/files/doc_downloads/2026/07/S-P-Global-Provides-Pro-Forma-and-Recast-Financial-Results-and-Updated-Segment-Information-Press-Release-7-6-2026.pdf",
+ "quarters": ["2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31"],
+ "revenue": {
+  "Ratings": [1149, 1148, 1240, 1187, 1302],
+  "Indices": [445, 446, 462, 498, 519],
+  "Energy": [680, 607, 609, 629, 724],
+  "Market Intelligence": [1131, 1165, 1183, 1211, 1224],
+  "Group": [3357, 3317, 3443, 3472, 3717]
+ },
+ "profit": {},
+ "lines": {}
+}
+]
