@@ -124,8 +124,30 @@ def to_read_again(company_id: str, changed: str) -> set:
             and json.loads(r["problems"]) and r["created_at"] < changed}
 
 
-def drop_waiting(company_id: str, ref: str) -> None:
-    """Remove a reading that waits for review, to put a better one there."""
+def unchanged(company_id: str, ref: str, rows: list[dict]) -> bool:
+    """Whether a report read again gives what was saved from it. Then there
+    is nothing to confirm; it is noted as read now."""
+    ensure_tables()
+    old = db.query("""
+        SELECT v.structure, v.unit, v.measure, v.period_end, v.months, v.value
+        FROM co_unit_value v JOIN co_reading r ON r.id = v.reading
+        WHERE r.company = ? AND r.ref = ? AND r.state = 'saved'
+    """, (company_id, ref)).to_dict("records")
+
+    def key(r):
+        return (r["structure"], r["unit"], r["measure"], r["period_end"],
+                int(r["months"]), round(float(r["value"]), 4))
+    if not old or {key(r) for r in old} != {key(r) for r in rows}:
+        return False
+    db.execute("UPDATE co_reading SET created_at = ? WHERE company = ? AND "
+               "ref = ?", (_now(), company_id, ref))
+    return True
+
+
+def make_room(company_id: str, ref: str) -> None:
+    """Before a report is stored again: what waited goes. What was saved
+    stays in use under another ref until the new reading is saved, which
+    then counts first."""
     old = "SELECT id FROM co_reading WHERE company = ? AND ref = ? AND " \
           "state = 'waiting'"
     with db.get_conn() as conn:
@@ -133,6 +155,8 @@ def drop_waiting(company_id: str, ref: str) -> None:
                      (company_id, ref))
         conn.execute(f"DELETE FROM co_reading WHERE id IN ({old})",
                      (company_id, ref))
+        conn.execute("UPDATE co_reading SET ref = ref || ' #' || id "
+                     "WHERE company = ? AND ref = ?", (company_id, ref))
 
 
 def add_reading(company_id: str, source: str, title: str, period_end: str,

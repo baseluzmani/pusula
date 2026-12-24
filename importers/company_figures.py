@@ -37,7 +37,7 @@ def _agrees(company: dict, period: str, reading: dict) -> list[str]:
 
 def _keep(company: dict, reading: dict, title: str, period: str, filed: str,
           ref: str, url: str | None) -> None:
-    repo.drop_waiting(company["id"], ref)
+    repo.make_room(company["id"], ref)
     repo.add_reading(company["id"], "figures", title, period, filed,
                      reading["rows"], ref=ref, url=url,
                      structure=reading["structure"],
@@ -112,6 +112,10 @@ def _pages(sec, company, cik, found, results, known, say, today):
             {"structure": "", "rows": [], "notes": [],
              "problems": ["no statements recognised"]},
             finder.looked_at, day)
+        if repo.unchanged(company["id"], f"figures {period}",
+                          reading["rows"]):
+            say(f"    {title}: as saved before")
+            continue
         _keep(company, reading, title, period, filed, f"figures {period}",
               url)
         added += 1

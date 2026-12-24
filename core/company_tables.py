@@ -43,12 +43,16 @@ SPANS = {"three months": 3, "quarters": 3, "six months": 6, "half year": 6,
 def _tables(page: str) -> list[str]:
     """The HTML of every innermost table. Reports run to 20 MB, so tables are
     cut out as text first and only the wanted ones are parsed."""
+    return [fragment for _start, fragment in _cut(page)]
+
+
+def _cut(page: str) -> list[tuple[int, str]]:
     out, start = [], None
     for m in re.finditer(r"<(/?)table\b", page, re.I):
         if not m[1]:
             start = m.start()
         elif start is not None:
-            out.append(page[start:m.start()])
+            out.append((start, page[start:m.start()]))
             start = None
     return out
 
@@ -56,6 +60,17 @@ def _tables(page: str) -> list[str]:
 def _plain(fragment: str) -> str:
     text = htmllib.unescape(re.sub(r"<[^>]*>", " ", fragment))
     return " ".join(text.split())
+
+
+def titled(page: str, *patterns: str) -> list[tuple[str, list]]:
+    """grids(), each with the last words printed above the table."""
+    out = []
+    for start, fragment in _cut(page):
+        text = _plain(fragment)
+        if all(re.search(p, text) for p in patterns):
+            above = re.sub(r"^[^<>]*>", "", page[max(0, start - 9000):start])
+            out.append((_plain(above)[-120:], _rows(fragment)))
+    return out
 
 
 def _rows(fragment: str) -> list[list[tuple]]:
@@ -368,7 +383,7 @@ def shell(page: str) -> dict:
 
     # Adjusted Earnings: the table of each segment, and the summary.
     earned: dict = {}
-    for rows in grids(page, r"Quarters", r"Adjusted Earnings"):
+    for above, rows in titled(page, r"Quarters", r"Adjusted Earnings"):
         columns, first = _columns(rows)
         if not columns:
             continue
@@ -376,6 +391,9 @@ def shell(page: str) -> dict:
         title = re.sub(r"^.*PERFORMANCE BY SEGMENT\s*", "", title)
         name = next((s for s in _SHELL
                      if title.lower().startswith(s.lower())), None)
+        if name is None:                # to 2025 the name is above the table
+            name = next((s for s in _SHELL
+                         if above.lower().endswith(s.lower())), None)
         if name is None and re.search(r"SUMMARY OF UNAUDITED RESULTS|"
                                       r"^Quarters", title, re.I):
             name = TOTAL
@@ -542,8 +560,9 @@ def _generation(label: str) -> str | None:
     return "90 nm and older" if int(m[1]) >= 90 else f"{m[1]}{m[2] or ''} nm"
 
 
-def _tsm_periods(rows: list) -> list[tuple]:
-    """Periods in column order: one or two spans, each with its years."""
+def _tsm_periods(rows: list, annual: bool = False) -> list[tuple]:
+    """Periods in column order: one or two spans, each with its years.
+    ``annual``: a table that gives only years is for full years."""
     spans, years = [], []
     for cells in rows[:8]:
         for *_x, t in cells:
@@ -555,6 +574,8 @@ def _tsm_periods(rows: list) -> list[tuple]:
                 spans.append((months, MONTHS[m[2] or m[4]]))
             elif re.fullmatch(r"20\d\d", t):
                 years.append(int(t))
+    if annual and not spans:
+        spans = [(12, 12)]
     if not spans or not years or len(years) % len(spans):
         return []
     each = len(years) // len(spans)

@@ -280,3 +280,151 @@ def test_a_report_is_read_again_when_the_reader_has_learned(
     figure_reader._keep(c, cf.astrazeneca(cash), "t", Q1, "2024-04-25",
                         "figures x", None)
     assert len(urepo.readings(c["id"], "waiting", urepo.FIGURES)) == 1
+
+
+# --- what the check of 24 December showed --------------------------------------
+
+def test_a_saved_report_can_be_read_again(book, monkeypatch):      # noqa: F811
+    """It stopped the check: 'UNIQUE constraint failed: co_reading.ref'."""
+    c = repo.company("astrazeneca")
+    page = _units_page(Q1_AREAS, Q1_MEDICINES, ["Q1 2024"])
+    results = {Q1: [_filing("a1", "2024-04-25")]}
+    said = []
+
+    def check(text):
+        for reader in (finder, figure_reader):
+            _n, problems = reader.read_new(
+                Sec(text), c, 901832, [], results, said.append,
+                date(2026, 12, 24))
+            assert problems == []
+
+    def total():
+        b = Book(urepo.values(c["id"]))
+        return b.value(ct.AZN_STRUCTURE, TOTAL, REVENUE, Q1)
+    rows = ct.astrazeneca(page)["rows"]
+    for source, ref in (("filing", "results"), ("figures", "figures")):
+        old = [{**r, "value": 1.0} for r in rows] if source == "filing" \
+            else [cf.row("revenue", Q1, 3, 1.0)]
+        urepo.add_reading(c["id"], source, "old", Q1, "2024-04-25", old,
+                          ref=f"{ref} {Q1}", structure="x",
+                          problems=["not found: x"], state="saved")
+    monkeypatch.setattr(ct, "CHANGED", "2099")
+    check(page)
+    waiting = urepo.readings(c["id"], "waiting")
+    assert len(waiting) == 1 and total() == 1.0       # the old one still counts
+    urepo.decide(c["id"], [waiting[0]["id"]], "saved")
+    assert total() == 12679                           # now the new one
+    # read again without a change: nothing to confirm, and not a third time
+    db = urepo.db
+    db.execute("""UPDATE co_reading SET problems = '["x"]' WHERE ref = ?""",
+               (f"results {Q1}",))
+    said.clear()
+    finder.read_new(Sec(page), c, 901832, [], results, said.append,
+                    date(2026, 12, 24))
+    assert any("as saved before" in s for s in said)
+    assert urepo.readings(c["id"], "waiting") == []
+    monkeypatch.setattr(ct, "CHANGED", "2026-12-24T00:00:00")
+    assert urepo.to_read_again(c["id"], ct.CHANGED) == set()
+
+
+SHELL_Q1 = {"SUMMARY OF UNAUDITED RESULTS": (5577, 3661, 7734),
+            "PERFORMANCE BY SEGMENT INTEGRATED GAS": (2483, 2165, 3680),
+            "UPSTREAM": (2337, 1682, 1933), "MARKETING": (900, 839, 781),
+            "CHEMICALS AND PRODUCTS": (449, -229, 1615),
+            "RENEWABLES AND ENERGY SOLUTIONS": (-42, -311, 163),
+            "CORPORATE": (-457, -380, -368)}
+
+
+def test_shell_with_the_segment_named_above_the_table():
+    """Q1 2025: so profit by segment was missing in nine quarters."""
+    head = [["Quarters", "", "", "", "$ million"],
+            ["Q1 2025", "Q4 2024", "Q1 2024", "%¹", "", "Reference"]]
+    page = ""
+    for title, values in SHELL_Q1.items():
+        cells = [f"({-v})" if v < 0 else f"{v:,}" for v in values]
+        page += f"<div style='x'><span>{title}</span></div><div>" + _html([
+            *head, ["9", "9", "9", "+1", "Income/(loss) for the period", ""],
+            [*cells, "+7", "Adjusted Earnings", "A"],
+            ["1", "1", "1", "", "Adjusted EBITDA", "A"]]) + "</div>" \
+            "<div>Quarter analysis: Integrated Gas was higher.</div>"
+    got = ct.shell(page)
+    assert got["problems"] == ["no revenue by unit found in this document"]
+    b = Book([{**r, "filed": "2025-05-02", "reading": 1}
+              for r in got["rows"]])
+    s = ct.SHELL_STRUCTURE
+    for i, period in enumerate(("2025-03-31", "2024-12-31", Q1)):
+        for unit, title in (("Integrated Gas", "PERFORMANCE BY SEGMENT "
+                             "INTEGRATED GAS"), ("Upstream", "UPSTREAM"),
+                            ("Chemicals and Products",
+                             "CHEMICALS AND PRODUCTS"), (TOTAL, "SUMMARY OF "
+                             "UNAUDITED RESULTS")):
+            assert b.value(s, unit, "profit", period) == SHELL_Q1[title][i]
+
+
+def _figures(got):
+    return {(r["unit"], r["period_end"], r["months"]): r["value"]
+            for r in got["rows"]}
+
+
+def test_astrazeneca_q1_2025_headings():
+    head = [[None, "Q1 2025 $m", "Q1 2024 $m"]]
+    income = _html([*head, ["Total Revenue", "13,588", "12,679"],
+                    ["Operating profit", "3,674", "3,115"],
+                    ["Finance expense", "(349)", "(413)"],
+                    ["Profit before tax", "3,402", "2,800"],
+                    ["Taxation", "(481)", "(620)"],
+                    ["Profit attributable to:"],
+                    ["Owners of the Parent", "2,916", "2,179"],
+                    ["Diluted earnings per $0.25 Ordinary Share", "$1.87",
+                     "$1.40"]])
+    cash = _html([*head, ["Profit before tax", "3,402", "2,800"],
+                  ["Depreciation, amortisation and impairment", "1,284",
+                   "1,255"],
+                  ["Net cash inflow from operating activities", "3,713",
+                   "2,486"], ["Purchase of property, plant and equipment",
+                              "(1)", "(417)"],
+                  ["Dividends paid", "(1)", "(3,033)"]])
+    v = _figures(cf.astrazeneca(income + cash))
+    now = "2025-03-31"
+    assert (v["revenue", now, 3], v["op_profit", now, 3],
+            v["net_income", now, 3], v["eps", now, 3], v["op_cash", now, 3]) \
+        == (13588, 3674, 2916, 1.87, 3713)
+    assert v["revenue", Q1, 3] == 12679
+
+
+def test_astrazeneca_equity_without_a_name():
+    v = _figures(cf.astrazeneca(_html([
+        [None, "At 31 Dec 2024", "At 31 Dec 2023"], [None, "$m", "$m"],
+        ["Total assets", "104,035", "101,119"],
+        ["Interest-bearing loans and borrowings", "(2,007)", "(5,129)"],
+        ["Net assets", "40,871", "39,166"],
+        ["Retained earnings", "3,160", "1,502"], [None, "40,786", "39,143"],
+        ["Non-controlling interests", "85", "23"],
+        ["Total equity", "40,871", "39,166"]])))
+    assert v["equity", Q4, 0] == 40786 and v["minority", Q4, 0] == 85
+    assert v["equity", "2023-12-31", 0] == 39143
+
+
+def test_tsmc_year_end_report():
+    """The statements say only '2025 | 2024'; the cover says it is a year."""
+    head = [[None, "2025", None, "2024", None],
+            [None, "Amount", "%", "Amount", "%"]]
+    cover = "<p>Consolidated Financial Statements for the</p><p>Years Ended " \
+            "December 31, 2025</p> and 2024"
+    body = _html([*head, ["NET REVENUE (Notes 5, 21, 33 and 39)",
+                          "$ 3,809,054,272", "100", "$ 2,894,307,699", "100"],
+                  ["INCOME FROM OPERATIONS (Note 39)", "1,936,091,677", "51",
+                   "1,322,053,050", "46"],
+                  ["INCOME TAX EXPENSE", "1", "-", "1", "-"]]) + _html(
+        [[None, "2025", "2024"], ["CASH FLOWS FROM OPERATING ACTIVITIES"],
+         ["Depreciation expense", "679,683,958", "653,610,486"],
+         ["Net cash generated by operating activities", "2,274,975,625",
+          "1,826,177,068"]])
+    v = _figures(cf.tsmc(cover + body))
+    year = "2025-12-31"
+    assert v["revenue", year, 12] == pytest.approx(3809054.272)
+    assert v["op_profit", Q4, 12] == pytest.approx(1322053.05)
+    assert v["op_cash", year, 12] == pytest.approx(2274975.625)
+    quarterly = cover.replace("Years Ended December 31",
+                              "Nine Months Ended September 30")
+    assert cf.tsmc(quarterly + body)["rows"] == []     # no guess

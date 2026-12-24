@@ -160,7 +160,10 @@ def read_new(sec: edgar.Sec, company: dict, cik: int, found: list[dict],
                 reading["rows"].append(tables.usd_row(period, usd))
             else:
                 reading["notes"].append("US dollar revenue not found")
-        urepo.drop_waiting(cid, f"results {period}")
+        if urepo.unchanged(cid, f"results {period}", reading["rows"]):
+            say(f"    {title}: as saved before")
+            continue
+        urepo.make_room(cid, f"results {period}")
         waiting = [r["id"] for r in urepo.readings(cid, "waiting")]
         book = Book(urepo.values(cid, waiting), month)
         urepo.add_reading(

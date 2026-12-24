@@ -349,9 +349,13 @@ def shell(page: str) -> dict:
 
 def _spoken(page_rows) -> tuple[list, int]:
     """AstraZeneca's columns: 'For the nine months ended 30 September' over
-    '2026 $m' and '2025 $m'."""
+    '2026 $m' and '2025 $m', or 'Q1 2025 $m' and 'Q1 2024 $m'."""
     span, years, text = None, [], ""
     for i, cells in enumerate(page_rows[:5]):
+        named = [(c, p) for c in cells
+                 if len(c[2]) < 14 and (p := ct._period(c[2]))]
+        if len(named) >= 2:
+            return named, i + 1
         text += " " + " ".join(t for *_x, t in cells).lower()
         if span is None and (m := re.search(
                 r"(quarter|three months|half year|six months|nine months|"
@@ -422,10 +426,15 @@ def astrazeneca(page: str) -> dict:
         other = _find(body[at:], columns, r"Other investments")
         _put(values, "cash", {p: v + other.get(p, 0)
                               for p, v in cash.items()})
+        minority = _find(body, columns, r"Non-controlling interests")
+        _put(values, "minority", minority)
         _put(values, "equity", _find(body, columns,
                                      r"Capital and reserves attributable"))
-        _put(values, "minority", _find(body, columns,
-                                       r"Non-controlling interests"))
+        # Its line has no name in the reports to 2024: the total less the
+        # part of others.
+        _put(values, "equity", {
+            p: v - minority[p] for p, v in
+            _find(body, columns, r"Total equity").items() if p in minority})
         break
     return _reading(values)
 
@@ -449,6 +458,9 @@ def tsmc(page: str) -> dict:
                      1 if name == "eps" else scale)
                 break
 
+    # The year-end report says so on its cover only, not over each statement.
+    annual = bool(re.search(r"for the years ended december 31",
+                            ct._plain(page[:400_000])[:2000], re.I))
     whole = max([v for rows in ct.grids(page, r"NET REVENUE",
                                         r"INCOME FROM OPERATIONS")
                  for c in rows for v in ct._numbers(c)], default=0)
@@ -469,7 +481,7 @@ def tsmc(page: str) -> dict:
              {"capex": r"Property, plant and equipment",
               "dividends": r"Cash dividends"})):
         for rows in ct.grids(page, *wanted):
-            periods = ct._tsm_periods(rows)
+            periods = ct._tsm_periods(rows, annual)
             if periods:
                 table(periods, rows, lines, scale)
                 if "da" in lines:
