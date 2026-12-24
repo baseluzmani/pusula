@@ -40,7 +40,7 @@ Figures come from the company's own quarterly and annual reports and are used on
 
 ### Figures to confirm {#review}
 
-What the last check read and you have not saved yet. "Adds up" means the units match the company's own total. Look over the grid, correct a cell if needed, then save the ticked ones. A source that does not add up starts unticked. Discard drops a source; it can be read again later.
+What the last check read and you have not saved yet. "Adds up" means the units match the company's own total, apart from what the company keeps outside its units. The Difference line shows that part, such as head office costs or hedging: a steady difference is normal, a sudden jump usually means a unit is missing. Look over the grid, correct a cell if needed, then save the ticked ones. A source that does not add up starts unticked. Discard drops a source; it can be read again later.
 
 ### Business units {#table}
 

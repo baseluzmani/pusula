@@ -25,6 +25,7 @@ from ui import tools as tui
 from ui.layout import card
 
 HIDE = {"display": "none"}
+DIFFERENCE = "Difference (not allocated)"
 NAMES = {REVENUE: "Revenue", PROFIT: "Profit"}
 
 
@@ -37,7 +38,10 @@ def panel():
                       className="co-picks"),
         _table_picker("co-rev-table"),
         _grid("co-rev-grid"),
-        html.Div("In millions. Change a cell to correct it before saving.",
+        html.Div("In millions. Change a cell to correct it before saving. The "
+                 "difference is what the company keeps outside its units, such "
+                 "as head office costs: a steady one is normal, a sudden jump "
+                 "is worth a look.",
                  className="yt-meta", style={"marginTop": "8px"}),
         html.Div([tui.button("Save ticked", "co-rev-save", primary=True),
                   tui.button("Discard ticked", "co-rev-drop")],
@@ -92,7 +96,15 @@ def _grid(id_):
              "fontFamily": theme.FONT_UI, "color": theme.SLATE}],
         style_data_conditional=[
             {"if": {"filter_query": f'{{unit}} = "{TOTAL}"'},
-             "fontWeight": 600}])
+             "fontWeight": 600},
+            {"if": {"filter_query": f'{{unit}} = "{DIFFERENCE}"'},
+             "color": theme.SLATE, "fontStyle": "italic",
+             "backgroundColor": theme.CANVAS},
+            # the default is pink, which reads as an error
+            {"if": {"state": "active"}, "backgroundColor": theme.TINT_NEAR,
+             "border": f"1px solid {theme.NEEDLE}"},
+            {"if": {"state": "selected"}, "backgroundColor": theme.TINT_NEAR,
+             "border": f"1px solid {theme.NEEDLE}"}])
 
 
 # --- grids -------------------------------------------------------------------
@@ -132,7 +144,34 @@ def grid(book: Book, structure: str, c: dict,
                 v = book.value(structure, unit, measure, p)
                 row[p] = None if v is None else round(v, 1)
             rows.append(row)
-    return columns, rows
+        rows.append({"measure": NAMES[measure], "unit": DIFFERENCE})
+    return columns, with_difference(rows)
+
+
+def with_difference(rows: list[dict]) -> list[dict]:
+    """The rows with the difference lines worked out again: the group less
+    its units. Blank where a unit or the group has no figure at all."""
+    rows = [dict(r) for r in rows or []]
+    for line in rows:
+        if line.get("unit") != DIFFERENCE:
+            continue
+        same = [r for r in rows if r["measure"] == line["measure"]
+                and r["unit"] != DIFFERENCE]
+        for p in {k for r in same for k in r} - {"measure", "unit"}:
+            total = next((_float(r.get(p)) for r in same
+                          if r["unit"] == TOTAL), None)
+            known = [v for r in same if r["unit"] != TOTAL
+                     and (v := _float(r.get(p))) is not None]
+            line[p] = None if total is None or not known \
+                else round(total - sum(known), 1)
+    return rows
+
+
+def _float(value) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def changes(before: list[dict], after: list[dict],
@@ -142,13 +181,14 @@ def changes(before: list[dict], after: list[dict],
     old = {(r["measure"], r["unit"]): r for r in before}
     out = []
     for r in after or []:
+        if r.get("unit") == DIFFERENCE:
+            continue                         # worked out, never stored
         was = old.get((r.get("measure"), r.get("unit")))
         for period in (was or {}):
             if period in ("measure", "unit"):
                 continue
-            try:
-                value = float(r.get(period))
-            except (TypeError, ValueError):
+            value = _float(r.get(period))
+            if value is None:
                 continue
             if was[period] is None or abs(value - was[period]) > 0.04:
                 out.append({"grp": LINE if " | " in structure else SEGMENT,
@@ -162,8 +202,8 @@ def changes(before: list[dict], after: list[dict],
 def slip(before: list[dict], typed: list[dict], c: dict) -> str | None:
     """A typed figure far outside anything in the table is a typing slip
     (76795 with 76000 added to its end), so it is not saved."""
-    known = [abs(v) for r in before for k, v in r.items()
-             if k not in ("measure", "unit") and v is not None]
+    known = [abs(v) for r in before if r["unit"] != DIFFERENCE
+             for k, v in r.items() if k not in ("measure", "unit") and v is not None]
     if not known:
         return None
     for t in typed:
@@ -180,6 +220,16 @@ def _latest(c: dict) -> str:
 
 def _book(c: dict, waiting: list[int] | None = None) -> Book:
     return Book(urepo.values(c["id"], waiting), c["year_end_month"])
+
+
+# The difference lines follow what is typed, before anything is saved.
+for _id in ("co-rev-grid", "co-typ-grid"):
+    @callback(Output(_id, "data", allow_duplicate=True),
+              Input(_id, "data_timestamp"), State(_id, "data"),
+              prevent_initial_call=True)
+    def _follow(_when, rows):
+        new = with_difference(rows)
+        return new if new != rows else no_update
 
 
 # --- what waits --------------------------------------------------------------

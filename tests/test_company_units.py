@@ -208,6 +208,40 @@ def test_units_that_do_not_add_up_are_a_problem():
     assert got["problems"] == ["no units recognised in this filing"]
 
 
+def test_costs_outside_the_units_are_a_note_and_a_missing_unit_is_named():
+    got = cu.read(report(filing({"A": 80, "B": 30}, NOW, total=100)), PLAIN,
+                  12)
+    assert got["problems"] == []
+    assert got["notes"] == ["Q3 2026 revenue: -10 not allocated to a unit"]
+    # B is in last year's figures only as a blank: named, not a bare sum
+    got = cu.read(report(filing({"A": 80, "B": 30}, NOW),
+                         filing({"A": 60, "C": 1}, BEFORE, total=95)), PLAIN,
+                  12)
+    assert got["problems"] == ["Q3 2025 revenue: no figure for B"]
+
+
+def test_alphabet_unit_tagged_differently_is_found():
+    """As in the 2024 annual report: Other Bets without the usual second
+    breakdown."""
+    page = _real("alphabet").decode()
+    plain = cu.read(page.encode(), cu.LAYOUTS["alphabet"], 12)
+    import re
+    ctx = {m[1] for m in re.finditer(r'contextRef="([^"]+)"[^>]*>-2047000000<',
+                                     page)}
+    assert len(ctx) == 1
+    whole = re.search(rf'<[^>]*context id="{ctx.pop()}".*?context>', page,
+                      re.S)[0]
+    member = re.search(r'<(\S*explicitMember) dimension="srt:Consolidation'
+                       r'Items\w*">[^<]*</\1>', whole)
+    assert member                              # tagged like the other units
+    other = page.replace(whole, whole.replace(member[0], ""))
+    got = cu.read(other.encode(), cu.LAYOUTS["alphabet"], 12)
+    assert got["problems"] == []
+    key = [r for r in got["rows"] if r["unit"] == "Other Bets"
+           and r["measure"] == PROFIT and r["period_end"] == NOW]
+    assert key and key[0] in plain["rows"]
+
+
 def test_growth_needs_something_to_compare():
     from core.unit_history import growth
     assert growth(5, None) is None and growth(5, -1) is None
@@ -300,6 +334,15 @@ def test_save_discard_and_type(checked):
                                   "More Personal Computing"]
     # typing: only changed cells are stored, and the newest wins
     columns, rows = review.grid(b, now, c, "2026-12-31")
+    lines = [r for r in rows if r["unit"] == review.DIFFERENCE]
+    assert [r[NOW] for r in lines] == [0, 0]
+    assert lines[0]["2026-12-31"] is None              # nothing to compare
+    slipped = [dict(r) for r in rows]
+    slipped[0][NOW] = "76000"
+    again = review.with_difference(slipped)
+    assert next(r for r in again if r["unit"] == review.DIFFERENCE)[NOW] == 795
+    assert [t["unit"] for t in review.changes(rows, again, now)] == [
+        "Agents and Infra"]                            # the line is not stored
     assert columns[2]["name"] == "FY27 Q2"
     edited = [dict(r) for r in rows]
     edited[0]["2026-12-31"], edited[1][NOW] = "80000", 15000
@@ -346,6 +389,8 @@ def test_pages_build(checked):
     text = str(page._table(NOW, "year", s, 0, "usd", "microsoft"))
     assert "Growth, 12 m" in text and "$283.2bn" in text
     assert page.money(-7655) == "-$7.7bn" and page.money(372) == "$372m"
+    from pages import companies_review as review
+    assert review.panel() is not None and review.typing() is not None
     # more units than colours: the rest is one Other bar
     many = _book_of(("2026-10-29", _read("newmont")["rows"]))
     fig = page.size_chart(many, "All units", repo.company("newmont"))

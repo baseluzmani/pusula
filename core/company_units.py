@@ -29,6 +29,7 @@ from core.unit_history import (EXPLAINED, LINE, PROFIT, REVENUE, SEGMENT, TOTAL,
                                Book, growth, quarter_of)
 
 BIG_MOVE = 0.5
+OUTSIDE = 0.25                      # of the total: head office costs and such
 
 CONSOL = "ConsolidationItems"
 OPERATING = {CONSOL: "OperatingSegments"}
@@ -242,6 +243,20 @@ def _pick(found: list[tuple], tags, group: Group, names: dict) -> dict:
     return {}
 
 
+def _complete(table: dict, expected: set, found: list[tuple], tags,
+              group: Group, names: dict) -> None:
+    """Add units a filing tags differently from the others (Alphabet's 2024
+    annual report does so for Other Bets), when there is only one candidate."""
+    for when, units in table.items():
+        for unit in expected - set(units):
+            values = {value for t, dims, w, value in found
+                      if t in tags and w == when and dims.get(group.axis)
+                      and unit_name(dims[group.axis], names) == unit
+                      and set(dims) <= {group.axis, CONSOL}}
+            if len(values) == 1:
+                units[unit] = values.pop()
+
+
 def read(xml: bytes, layout: Layout, year_end_month: int) -> dict:
     """
     One filing's units: {'structure', 'rows', 'problems', 'notes'}.
@@ -273,6 +288,7 @@ def read(xml: bytes, layout: Layout, year_end_month: int) -> dict:
                     items.setdefault((measure, when), {})[dims[CONSOL]] = value
 
     problems: list[str] = []
+    notes: list[str] = []
     segments = {m: _pick(found, tags, layout.segment, layout.names)
                 for m, tags in ((REVENUE, layout.revenue),
                                 (PROFIT, layout.profit))}
@@ -281,6 +297,11 @@ def read(xml: bytes, layout: Layout, year_end_month: int) -> dict:
                 "problems": ["no units recognised in this filing"]}
     newest = max(segments[REVENUE])
     names = sorted(segments[REVENUE][newest])
+    # Units that come and go one at a time cannot be missed by name.
+    expected = set() if layout.flexible else set(names)
+    for measure, tags in ((REVENUE, layout.revenue), (PROFIT, layout.profit)):
+        _complete(segments[measure], expected, found, tags, layout.segment,
+                  layout.names)
     structure = "All units" if layout.flexible else " + ".join(names)
     lines = _pick(found, layout.revenue, layout.line, layout.names) \
         if layout.line else {}
@@ -306,12 +327,22 @@ def read(xml: bytes, layout: Layout, year_end_month: int) -> dict:
                 problems.append(_where(measure, when, year_end_month)
                                 + "no group total found")
                 continue
-            gap = _unexplained(total, sum(units.values()),
-                               items.get((measure, when), {}))
-            if gap:
-                problems.append(
-                    _where(measure, when, year_end_month) + f"units add up to "
-                    f"{sum(units.values()):,.0f} against {total:,.0f}")
+            if not _unexplained(total, sum(units.values()),
+                                items.get((measure, when), {})):
+                continue
+            gap, where = total - sum(units.values()), \
+                _where(measure, when, year_end_month)
+            missing = sorted(expected - set(units))
+            if missing:
+                problems.append(f"{where}no figure for {', '.join(missing)}")
+            elif expected and abs(gap) <= abs(total) * OUTSIDE:
+                # Every unit is there: the rest is what the company keeps
+                # outside them.
+                notes.append(f"{where}{gap:+,.0f} not allocated to a unit")
+            else:
+                problems.append(f"{where}units add up to "
+                                f"{sum(units.values()):,.0f} against "
+                                f"{total:,.0f}")
     if lines:
         within = layout.line.within
         whole = {w: segments[REVENUE].get(w, {}).get(within) if within
@@ -324,7 +355,6 @@ def read(xml: bytes, layout: Layout, year_end_month: int) -> dict:
         # the segments are still good.
         add(LINE, struct, REVENUE, good)
         add(LINE, struct, REVENUE, {w: {TOTAL: whole[w]} for w in good})
-    notes = []
     if layout.line and not any(r["grp"] == LINE for r in rows):
         notes.append(f"{layout.line.title.lower()}: not found or do not add "
                      "up, left out")
