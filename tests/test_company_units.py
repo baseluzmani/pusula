@@ -285,6 +285,8 @@ class UnitSec(FakeSec):
 def checked(book, monkeypatch):                       # noqa: F811
     from core import earnings_dates
     from importers import company_check
+    from core import estimates
+    monkeypatch.setattr(estimates, "fetch", lambda c, s: ({}, []))
     monkeypatch.setattr(earnings_dates, "fetch",
                         lambda symbol, today=None: YAHOO[symbol])
     sec, lines = UnitSec(), []

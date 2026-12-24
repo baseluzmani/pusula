@@ -6,7 +6,9 @@ Which figure counts
 Every filing also gives last year's figures, sometimes restated. All are
 stored; the one filed last is shown. Fourth quarters are rarely published:
 they are the year less the first nine months, marked "calculated", and so is
-any other quarter that can be worked out from year-to-date figures.
+any other quarter that can be worked out from year-to-date figures. Both are
+taken as they stood when the later of them was published, so that a business
+sold afterwards does not end up in the difference.
 
 A structure is one set of units (see core/company_units.py). Product lines
 have a structure of their own, named "<segments> | <lines>".
@@ -49,6 +51,7 @@ class Book:
     def __init__(self, rows: list[dict], year_end_month: int = 12):
         self.month = year_end_month
         self._cum: dict = {}             # (structure, unit, measure, end, months)
+        self._past: dict = {}            # the same: [(filed, value)], in order
         for r in sorted(rows, key=lambda r: (r["filed"], r["reading"])):
             key = (r["structure"], r["unit"], r["measure"], r["period_end"],
                    r["months"])
@@ -61,7 +64,18 @@ class Book:
                     first = None
             self._cum[key] = Cell(r["value"], "typed" if r.get("typed")
                                   else "reported", first, r["reading"])
+            self._past.setdefault(key, []).append((r["filed"], r["value"]))
         self._fill()
+
+    def _as_of(self, key: tuple, filed: str) -> float | None:
+        """A figure as it stood when ``filed`` came out: a year and its first
+        nine months must be on the same basis to give the fourth quarter. If
+        it was only published later, that one."""
+        past = self._past.get(key)
+        if not past:
+            return None
+        then = [v for f, v in past if f <= filed]
+        return then[-1] if then else past[0][1]
 
     # -- quarters worked out from year-to-date figures --
 
@@ -70,32 +84,36 @@ class Book:
         for (s, u, m, end, months), cell in self._cum.items():
             if m not in (REVENUE, PROFIT):
                 continue                     # a rate cannot be subtracted
-            fiscal = self._fiscal_year(end)
-            series.setdefault((s, u, m, fiscal), {})[
+            series.setdefault((s, u, m, self._fiscal_year(end)), {})[
                 (quarter_of(end, self.month), months)] = cell
         for (s, u, m, fiscal), known in series.items():
+            def key(q, months):
+                return s, u, m, self._quarter_end(fiscal, q), months
             quarters = {q: c.value for (q, n), c in known.items() if n == 3}
-            to_date = {q: c.value for (q, n), c in known.items()
+            to_date = {q: self._past[key(q, n)][-1] for (q, n) in known
                        if n == q * 3 and q > 1}
             for _ in range(4):
-                for q, whole in to_date.items():
+                for q, (filed, whole) in to_date.items():
                     missing = [i for i in range(1, q + 1) if i not in quarters]
                     # year to date less an earlier year to date, or less the
                     # quarters already known
                     if q not in quarters and q - 1 in to_date:
-                        quarters[q] = whole - to_date[q - 1]
+                        quarters[q] = whole - self._as_of(
+                            key(q - 1, (q - 1) * 3), filed)
                     elif len(missing) == 1:
-                        quarters[missing[0]] = whole - sum(
-                            quarters[i] for i in range(1, q + 1)
-                            if i != missing[0])
+                        rest = 0.0
+                        for i in range(1, q + 1):
+                            if i != missing[0]:
+                                then = self._as_of(key(i, 3), filed)
+                                rest += quarters[i] if then is None else then
+                        quarters[missing[0]] = whole - rest
                     else:
                         continue
                 if len(quarters) == 4:
                     break
             for q, value in quarters.items():
-                key = (s, u, m, self._quarter_end(fiscal, q), 3)
-                if key not in self._cum:
-                    self._cum[key] = Cell(value, "calculated")
+                if key(q, 3) not in self._cum:
+                    self._cum[key(q, 3)] = Cell(value, "calculated")
 
     def _fiscal_year(self, end: str) -> int:
         d = date.fromisoformat(end)

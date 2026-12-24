@@ -1,11 +1,18 @@
 """
-Companies: business unit figures. All SQL for these two tables is here.
+Companies: figures read from reports. All SQL for these tables is here.
+
+Two kinds share them, told apart by co_reading.source: business units
+(filing, history, typed) and key figures (figures, figures-typed). Every
+function takes ``kind``: UNITS, the default, or FIGURES.
 
 co_reading      one row per source read: a filing, a restated history, or
                 figures typed by hand. state: waiting (for review) -> saved,
                 or discarded (kept, so a check does not read it again)
 co_unit_value   its figures, in millions. A later reading never overwrites an
                 earlier one; core/unit_history.py picks which one counts
+co_estimate     Yahoo's earnings forecasts, one row per company, replaced by
+                each check
+co_group        groups of business units on the Compare tab
 """
 
 from __future__ import annotations
@@ -15,6 +22,9 @@ from datetime import date, datetime
 
 from core import db
 from core.repo import companies
+
+UNITS, FIGURES = "units", "figures"
+_IS = {UNITS: "source NOT LIKE 'figures%'", FIGURES: "source LIKE 'figures%'"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS co_reading (
@@ -46,7 +56,29 @@ CREATE TABLE IF NOT EXISTS co_unit_value (
     value      REAL NOT NULL,
     PRIMARY KEY (reading, structure, unit, measure, period_end, months)
 );
+CREATE TABLE IF NOT EXISTS co_estimate (
+    company     TEXT PRIMARY KEY REFERENCES co_company(id),
+    taken_on    TEXT NOT NULL,
+    currency    TEXT,
+    eps_now     REAL,                  -- this financial year, average
+    eps_next    REAL,                  -- the next one
+    analysts    INTEGER,
+    fx          REAL,                  -- reporting currency per US dollar
+    local_price REAL                   -- price of the share at home (TSMC)
+);
+CREATE TABLE IF NOT EXISTS co_group (
+    name    TEXT NOT NULL,
+    company TEXT NOT NULL,
+    unit    TEXT NOT NULL,
+    place   INTEGER NOT NULL,
+    PRIMARY KEY (name, company, unit)
+);
 """
+
+# The starting groups, put in once when the table is empty.
+GROUPS = {"Cloud": [("microsoft", "Azure"), ("alphabet", "Google Cloud")],
+          "AI demand": [("microsoft", "Azure"), ("alphabet", "Google Cloud"),
+                        ("tsmc", "High Performance Computing")]}
 
 _READY: set = set()
 
@@ -61,7 +93,13 @@ def ensure_tables() -> None:
     if key in _READY:
         return
     with db.get_conn() as conn:
+        new = not conn.execute("SELECT 1 FROM sqlite_master WHERE "
+                               "name = 'co_group'").fetchone()
         conn.executescript(SCHEMA)
+        if new:
+            conn.executemany("INSERT INTO co_group VALUES (?,?,?,?)", [
+                (name, c, unit, i) for name, units in GROUPS.items()
+                for i, (c, unit) in enumerate(units)])
     _READY.add(key)
 
 
@@ -96,10 +134,12 @@ def add_reading(company_id: str, source: str, title: str, period_end: str,
     return rid
 
 
-def readings(company_id: str, state: str | None = None) -> list[dict]:
+def readings(company_id: str, state: str | None = None,
+             kind: str = UNITS) -> list[dict]:
     """Newest filing first; problems and notes as lists."""
     ensure_tables()
-    sql, params = "SELECT * FROM co_reading WHERE company = ?", [company_id]
+    sql, params = ("SELECT * FROM co_reading WHERE company = ? AND "
+                   + _IS[kind]), [company_id]
     if state:
         sql += " AND state = ?"
         params.append(state)
@@ -111,26 +151,27 @@ def readings(company_id: str, state: str | None = None) -> list[dict]:
     return got
 
 
-def values(company_id: str, include: list[int] | None = None) -> list[dict]:
+def values(company_id: str, include: list[int] | None = None,
+           kind: str = UNITS) -> list[dict]:
     """Every saved figure of a company, plus those of the waiting readings
     in ``include``; rows as core.unit_history.Book takes them."""
     ensure_tables()
     ids = [int(i) for i in include or []]
     marks = ",".join("?" * len(ids)) or "NULL"
     df = db.query(f"""
-        SELECT v.*, r.filed, r.source = 'typed' AS typed
+        SELECT v.*, r.filed, r.source LIKE '%typed' AS typed
         FROM co_unit_value v JOIN co_reading r ON r.id = v.reading
-        WHERE r.company = ? AND (r.state = 'saved' OR
+        WHERE r.company = ? AND r.{_IS[kind]} AND (r.state = 'saved' OR
               (r.state = 'waiting' AND r.id IN ({marks})))
     """, (company_id, *ids))
     return df.to_dict("records")
 
 
-def waiting_counts() -> dict:
+def waiting_counts(kind: str = UNITS) -> dict:
     """{company: number of readings waiting for review}"""
     ensure_tables()
-    df = db.query("SELECT company, COUNT(*) AS n FROM co_reading "
-                  "WHERE state = 'waiting' GROUP BY company")
+    df = db.query("SELECT company, COUNT(*) AS n FROM co_reading WHERE "
+                  f"state = 'waiting' AND {_IS[kind]} GROUP BY company")
     return dict(zip(df["company"], df["n"].astype(int)))
 
 
@@ -147,22 +188,71 @@ def decide(company_id: str, ids: list[int], state: str) -> int:
         (state, _now(), company_id, *ids))
 
 
-def save_typed(company_id: str, rows: list[dict]) -> int:
+def save_typed(company_id: str, rows: list[dict], kind: str = UNITS) -> int:
     """Figures typed by hand, as a reading of today."""
-    return add_reading(company_id, "typed", "Typed by hand",
+    return add_reading(company_id, "typed" if kind == UNITS
+                       else "figures-typed", "Typed by hand",
                        max(r["period_end"] for r in rows),
                        date.today().isoformat(), rows, state="saved")
 
 
-def forget(company_id: str, everything: bool = False) -> int:
+def forget(company_id: str, everything: bool = False,
+           kind: str = UNITS) -> int:
     """Drop discarded readings (or everything read from filings, but never
     typed figures), so the next check reads them again."""
     ensure_tables()
-    where = "company = ? AND " + ("source <> 'typed'" if everything
-                                  else "state = 'discarded'")
+    where = f"company = ? AND {_IS[kind]} AND " + (
+        "source NOT LIKE '%typed'" if everything else "state = 'discarded'")
     with db.get_conn() as conn:
         conn.execute("DELETE FROM co_unit_value WHERE reading IN "
                      f"(SELECT id FROM co_reading WHERE {where})",
                      (company_id,))
         return conn.execute(f"DELETE FROM co_reading WHERE {where}",
                             (company_id,)).rowcount
+
+
+# --- forecasts and groups ----------------------------------------------------
+
+def save_estimate(company_id: str, got: dict) -> None:
+    """What Yahoo did not give this time stays as it was; forecasts keep
+    their own date (taken_on)."""
+    old = estimates().get(company_id) or {}
+    fresh = got.get("eps_next") is not None
+    ahead = {**got, "taken_on": date.today().isoformat()} \
+        if fresh or not old else old
+    beside = [got.get(k) if got.get(k) is not None else old.get(k)
+              for k in ("fx", "local_price")]
+    db.execute("INSERT OR REPLACE INTO co_estimate VALUES (?,?,?,?,?,?,?,?)",
+               (company_id, ahead["taken_on"], ahead.get("currency"),
+                ahead.get("eps_now"), ahead.get("eps_next"),
+                ahead.get("analysts"), *beside))
+
+
+def estimates() -> dict:
+    """{company: row}"""
+    ensure_tables()
+    return {r["company"]: r for r in companies._records(
+        db.query("SELECT * FROM co_estimate"))}
+
+
+def groups() -> dict:
+    """{name: [(company, unit)]}, in the order they were made."""
+    ensure_tables()
+    out: dict = {}
+    for r in db.query("SELECT * FROM co_group ORDER BY rowid, place"
+                      ).to_dict("records"):
+        out.setdefault(r["name"], []).append((r["company"], r["unit"]))
+    return out
+
+
+def save_group(name: str, units: list[tuple]) -> None:
+    ensure_tables()
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM co_group WHERE name = ?", (name,))
+        conn.executemany("INSERT INTO co_group VALUES (?,?,?,?)",
+                         [(name, c, u, i) for i, (c, u) in enumerate(units)])
+
+
+def delete_group(name: str) -> int:
+    ensure_tables()
+    return db.execute("DELETE FROM co_group WHERE name = ?", (name,))

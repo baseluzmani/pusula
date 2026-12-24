@@ -259,7 +259,7 @@ def size_chart(book: Book, structure: str, company: dict,
         height=330, barmode="relative",
         bargap=max(0.45, 1 - 0.1 * len(x)), hovermode="x unified",
         margin=dict(l=46, r=12, t=10, b=30), legend=_legend(),
-        xaxis=_quarter_axis(x),
+        xaxis=quarter_axis(x),
         yaxis=dict(gridcolor=theme.LINE_SOFT, zerolinecolor=theme.CHART_ZERO,
                    tickprefix=sign, ticksuffix="bn",
                    tickformat=",~g")))
@@ -290,7 +290,7 @@ def growth_chart(book: Book, structure: str, company: dict) -> go.Figure:
     fig.update_layout(**figures.base_layout(
         height=330, hovermode="x unified", legend=_legend(),
         margin=dict(l=46, r=12, t=10, b=30),
-        xaxis=_quarter_axis(x),
+        xaxis=quarter_axis(x),
         yaxis=dict(gridcolor=theme.LINE_SOFT, zeroline=False,
                    tickformat="+.0%")))
     return fig
@@ -303,11 +303,14 @@ def _growth(book, structure, unit, period):
                              book.year_before(period)))
 
 
-def _quarter_axis(labels: list[str]) -> dict:
-    """Two-line quarter labels, so twelve fit without tilting."""
+def quarter_axis(labels: list[str], most: int = 12) -> dict:
+    """Two-line quarter labels, so twelve fit without tilting. A narrow
+    chart shows fewer (`most`), counted back from the newest."""
+    step = -(-len(labels) // most) or 1
+    shown = labels[::-1][::step][::-1]
     return dict(type="category", showgrid=False, tickmode="array",
-                tickvals=labels, tickangle=0, tickfont=dict(size=10),
-                ticktext=[t.replace(" ", "<br>") for t in labels])
+                tickvals=shown, tickangle=0, tickfont=dict(size=10),
+                ticktext=[t.replace(" ", "<br>") for t in shown])
 
 
 def _legend():

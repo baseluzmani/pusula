@@ -41,7 +41,6 @@ class Finder:
                  found: list[dict]):
         self.sec, self.c, self.cik, self.found = sec, company, cik, found
         self.docs = repo.documents(company["id"])
-        self.read = tables.READERS[company["id"]]
 
     def _saved(self, period: str, types: tuple) -> list[tuple]:
         """(page, address, filed) of files already saved for the quarter."""
@@ -71,15 +70,16 @@ class Finder:
                 yield (files.unwrap(files.decode(self.sec.get(url))), url,
                        f["filingDate"])
 
-    def units(self, period: str, filings: list[dict]) -> tuple | None:
-        """(reading, address, filed) from the first page that has the units;
-        failing that, the best that was found; None if nothing."""
+    def best(self, period: str, filings: list[dict], read) -> tuple | None:
+        """(reading, address, filed) from the first page that ``read`` finds
+        nothing wrong with; failing that, the best that was found; None if
+        nothing."""
         best = None
         kinds = ("Release",) if self.c["id"] == "freeport" else ("Report",)
         for source in (self._saved(period, kinds),
                        self._remote(filings, SMALLEST)):
             for page, url, filed in source:
-                got = self.read(page)
+                got = read(page)
                 if got["rows"] and not got["problems"]:
                     return got, url, filed
                 if got["rows"] and best is None:
@@ -134,7 +134,8 @@ def read_new(sec: edgar.Sec, company: dict, cik: int, found: list[dict],
         day = filings[0]["filingDate"]
         age = (today - date.fromisoformat(day)).days
         try:
-            got = finder.units(period, finder.late(day) if late else filings)
+            got = finder.best(period, finder.late(day) if late
+                              else filings, tables.READERS[cid])
             usd = finder.dollars(period, filings) if late and got else None
         except Exception as err:                      # noqa: BLE001
             problems.append(f"business units of {label}: "

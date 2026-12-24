@@ -1,5 +1,6 @@
 """
-Companies -> Business units: confirming figures, and typing them.
+Companies -> Business units and Key figures: confirming figures, and typing
+them. The two tabs share this code; a Kind says what differs.
 
 Figures read from filings wait here. The ticked ones are shown together with
 what is already saved, as one grid of quarters; nothing reaches the charts
@@ -10,7 +11,9 @@ figure, which is never overwritten.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date
+from typing import Callable
 
 from dash import (html, dcc, callback, dash_table, Input, Output, State, ctx,
                   no_update)
@@ -29,47 +32,67 @@ DIFFERENCE = "Difference (not allocated)"
 NAMES = {REVENUE: "Revenue", PROFIT: "Profit"}
 
 
-def panel():
+@dataclass(frozen=True)
+class Kind:
+    """What differs between business units and key figures."""
+    name: str                       # urepo.UNITS or urepo.FIGURES
+    prefix: str                     # of the ids on the page
+    company: str                    # id of the tab's company picker
+    refresh: str                    # id of its refresh counter
+    help: str                       # start of its help keys
+    good: str                       # what a complete source is called
+    bad: str
+    foot: str
+    tables: Callable                # (book, company) -> dropdown options
+    grid: Callable                  # (book, structure, company, extra)
+    changes: Callable               # (before, after, structure) -> figures
+    slip: Callable                  # (before, typed, company) -> text
+    after: Callable                 # (book, typed, company) -> text
+    follow: Callable | None = None  # rows with worked-out lines redone
+    book: Callable = Book           # (rows, year end month) -> Book
+
+
+def panel(k: Kind | None = None):
     """The messages of both cards, and the review card, hidden while nothing
     waits."""
+    k = k or UNITS
+    p = k.prefix
     review = html.Div([
-        html.Div(id="co-rev-intro", className="co-text"),
-        dcc.Checklist(id="co-rev-pick", options=[], value=[],
+        html.Div(id=f"{p}-rev-intro", className="co-text"),
+        dcc.Checklist(id=f"{p}-rev-pick", options=[], value=[],
                       className="co-picks"),
-        _table_picker("co-rev-table"),
-        _grid("co-rev-grid"),
-        html.Div("In millions. Change a cell to correct it before saving. The "
-                 "difference is what the company keeps outside its units, such "
-                 "as head office costs: a steady one is normal, a sudden jump "
-                 "is worth a look.",
-                 className="yt-meta", style={"marginTop": "8px"}),
-        html.Div([tui.button("Save ticked", "co-rev-save", primary=True),
-                  tui.button("Discard ticked", "co-rev-drop")],
+        _table_picker(f"{p}-rev-table"),
+        _grid(f"{p}-rev-grid"),
+        html.Div(k.foot, className="yt-meta", style={"marginTop": "8px"}),
+        html.Div([tui.button("Save ticked", f"{p}-rev-save", primary=True),
+                  tui.button("Discard ticked", f"{p}-rev-drop")],
                  className="tools-row", style={"marginTop": "14px"}),
     ])
     return html.Div([
-        html.Div(id="co-rev-msg"),
+        html.Div(id=f"{p}-rev-msg"),
         html.Div(card("Figures to confirm", review,
-                      help_key="companies.business-units.review"),
-                 id="co-rev-card", style=HIDE)])
+                      help_key=f"{k.help}.review"),
+                 id=f"{p}-rev-card", style=HIDE)])
 
 
-def typing():
+def typing(k: Kind | None = None):
     """Type or correct saved figures."""
+    k = k or UNITS
+    p = k.prefix
     body = html.Div([
-        _table_picker("co-typ-table"),
-        _grid("co-typ-grid"),
-        html.Div("In millions. A changed cell is kept as typed by hand; "
-                 "clearing one changes nothing.",
+        _table_picker(f"{p}-typ-table"),
+        _grid(f"{p}-typ-grid"),
+        html.Div("A changed cell is kept as typed by hand; clearing one "
+                 "changes nothing.",
                  className="yt-meta", style={"marginTop": "8px"}),
-        html.Div([tui.button("Save changes", "co-typ-save", primary=True),
-                  tui.button("Read discarded reports again", "co-typ-again")],
+        html.Div([tui.button("Save changes", f"{p}-typ-save", primary=True),
+                  tui.button("Read discarded reports again",
+                             f"{p}-typ-again")],
                  className="tools-row", style={"marginTop": "14px"}),
     ], style={"marginTop": "14px"})
     return html.Div(card("Type or correct figures", html.Details([
         html.Summary("Open the grid", className="co-summary"), body]),
-        help_key="companies.business-units.typing"),
-        id="co-typ-card", style=HIDE)
+        help_key=f"{k.help}.typing"), id=f"{p}-typ-card", style=HIDE)
 
 
 def _table_picker(id_):
@@ -218,23 +241,13 @@ def _latest(c: dict) -> str:
     return co.period_of(date.today(), c["year_end_month"])
 
 
-def _book(c: dict, waiting: list[int] | None = None) -> Book:
-    return Book(urepo.values(c["id"], waiting), c["year_end_month"])
-
-
-# The difference lines follow what is typed, before anything is saved.
-for _id in ("co-rev-grid", "co-typ-grid"):
-    @callback(Output(_id, "data", allow_duplicate=True),
-              Input(_id, "data_timestamp"), State(_id, "data"),
-              prevent_initial_call=True)
-    def _follow(_when, rows):
-        new = with_difference(rows)
-        return new if new != rows else no_update
+def _book(c: dict, k: Kind, waiting: list[int] | None = None) -> Book:
+    return k.book(urepo.values(c["id"], waiting, k.name), c["year_end_month"])
 
 
 # --- what waits --------------------------------------------------------------
 
-def _option(r: dict) -> dict:
+def _option(r: dict, k: Kind) -> dict:
     link = html.A(r["title"], href=r["url"], target="_blank", rel="noopener",
                   className="co-doc") if r["url"] else r["title"]
     if not r["structure"]:
@@ -242,145 +255,15 @@ def _option(r: dict) -> dict:
                       "No figures were recognised in it; type them below, or "
                       "discard it")
     elif r["problems"]:
-        ok = cui.chip("Does not add up", theme.NEGATIVE)
+        ok = cui.chip(k.bad, theme.NEGATIVE)
     else:
-        ok = cui.chip("Adds up", theme.POSITIVE)
+        ok = cui.chip(k.good, theme.POSITIVE)
     more = [html.Div(t, className="co-pick-note")
             for t in [*r["problems"][:4], *r["notes"][:4]]]
     hidden = len(r["problems"][4:]) + len(r["notes"][4:])
     if hidden:
         more.append(html.Div(f"and {hidden} more", className="co-pick-note"))
     return {"label": html.Span([link, ok, *more]), "value": r["id"]}
-
-
-@callback(Output("co-rev-card", "style"), Output("co-rev-intro", "children"),
-          Output("co-rev-pick", "options"), Output("co-rev-pick", "value"),
-          Output("co-typ-card", "style"),
-          Input("co-unit-company", "value"), Input("co-unit-refresh", "data"))
-def _waiting(company_id, _refresh):
-    c = repo.company(company_id)
-    if not c:
-        return HIDE, None, [], [], HIDE
-    got = urepo.readings(c["id"], "waiting")
-    typed = {} if urepo.values(c["id"]) or \
-        urepo.readings(c["id"], "discarded") else HIDE
-    if not got:
-        return HIDE, None, [], [], typed
-    bad = sum(1 for r in got if r["problems"])
-    intro = f"{len(got)} source{'s' if len(got) > 1 else ''} read. " + (
-        "All add up to the company's own totals. " if not bad else
-        f"{bad} left unticked because the units were not found or do not add "
-        "up to the company's own total. ") + "Look over the grid, then save."
-    return ({}, intro, [_option(r) for r in got],
-            [r["id"] for r in got if not r["problems"]], typed)
-
-
-@callback(Output("co-rev-table", "options"), Output("co-rev-table", "value"),
-          Input("co-rev-pick", "value"), State("co-unit-company", "value"),
-          State("co-rev-table", "value"))
-def _review_tables(ticked, company_id, now):
-    c = repo.company(company_id)
-    if not c or not ticked:
-        return [], None
-    options = tables(_book(c, ticked), c)
-    values = [o["value"] for o in options]
-    return options, now if now in values else (values or [None])[0]
-
-
-@callback(Output("co-rev-grid", "columns"), Output("co-rev-grid", "data"),
-          Input("co-rev-table", "value"), Input("co-rev-pick", "value"),
-          State("co-unit-company", "value"))
-def _review_grid(structure, ticked, company_id):
-    c = repo.company(company_id)
-    if not (c and structure and ticked):
-        return [], []
-    return grid(_book(c, ticked), structure, c)
-
-
-@callback(Output("co-rev-msg", "children"),
-          Output("co-unit-refresh", "data", allow_duplicate=True),
-          Input("co-rev-save", "n_clicks"), Input("co-rev-drop", "n_clicks"),
-          State("co-rev-pick", "value"), State("co-rev-table", "value"),
-          State("co-rev-grid", "data"), State("co-unit-company", "value"),
-          State("co-unit-refresh", "data"), prevent_initial_call=True)
-def _decide(save, drop, ticked, structure, edited, company_id, refresh):
-    if not (save or drop):
-        return no_update, no_update
-    c = repo.company(company_id)
-    if not c or not ticked:
-        return _said("Tick at least one first.", ok=False), no_update
-    if ctx.triggered_id == "co-rev-drop":
-        n = urepo.decide(c["id"], ticked, "discarded")
-        return _said(f"{n} discarded. They can be read again from the "
-                           "grid below."), (refresh or 0) + 1
-    before = grid(_book(c, ticked), structure, c)[1] if structure else []
-    typed = changes(before, edited, structure) if structure else []
-    if wrong := slip(before, typed, c):
-        return _said(wrong, ok=False), no_update
-    n = urepo.decide(c["id"], ticked, "saved")
-    if typed:
-        urepo.save_typed(c["id"], typed)
-    more = f", with {len(typed)} figure(s) typed by you" if typed else ""
-    return _said(f"{n} saved{more}."), (refresh or 0) + 1
-
-
-@callback(Output("co-rev-msg", "children", allow_duplicate=True),
-          Input("co-unit-company", "value"), prevent_initial_call=True)
-def _clear(_company):
-    return None
-
-
-# --- typing ------------------------------------------------------------------
-
-@callback(Output("co-typ-table", "options"), Output("co-typ-table", "value"),
-          Input("co-unit-company", "value"), Input("co-unit-refresh", "data"),
-          State("co-typ-table", "value"))
-def _typing_tables(company_id, _refresh, now):
-    c = repo.company(company_id)
-    options = tables(_book(c), c) if c else []
-    values = [o["value"] for o in options]
-    return options, now if now in values else (values or [None])[0]
-
-
-@callback(Output("co-typ-grid", "columns"), Output("co-typ-grid", "data"),
-          Input("co-typ-table", "value"), Input("co-unit-refresh", "data"),
-          State("co-unit-company", "value"))
-def _typing_grid(structure, _refresh, company_id):
-    c = repo.company(company_id)
-    if not (c and structure):
-        return [], []
-    return grid(_book(c), structure, c, _latest(c))
-
-
-@callback(Output("co-rev-msg", "children", allow_duplicate=True),
-          Output("co-unit-refresh", "data", allow_duplicate=True),
-          Input("co-typ-save", "n_clicks"), Input("co-typ-again", "n_clicks"),
-          State("co-typ-table", "value"), State("co-typ-grid", "data"),
-          State("co-unit-company", "value"), State("co-unit-refresh", "data"),
-          prevent_initial_call=True)
-def _type(save, again, structure, edited, company_id, refresh):
-    if not (save or again):
-        return no_update, no_update
-    c = repo.company(company_id)
-    if not c:
-        return no_update, no_update
-    if ctx.triggered_id == "co-typ-again":
-        n = urepo.forget(c["id"])
-        return (_said(f"{n} will be read again at the next Check for "
-                            "new." if n else "Nothing was discarded."),
-                (refresh or 0) + 1)
-    if not structure:
-        return _said("There is no table to change yet.", ok=False), \
-            no_update
-    before = grid(_book(c), structure, c, _latest(c))[1]
-    typed = changes(before, edited, structure)
-    if wrong := slip(before, typed, c):
-        return _said(wrong, ok=False), no_update
-    if not typed:
-        return _said("Nothing was changed.", ok=False), no_update
-    urepo.save_typed(c["id"], typed)
-    return (_said(f"{len(typed)} figure(s) saved. " +
-                        _gaps(_book(c), typed, c)), (refresh or 0) + 1)
 
 
 def _said(text, ok=True):
@@ -402,3 +285,165 @@ def _gaps(book: Book, typed: list[dict], c: dict) -> str:
                    f" of {total:,.0f}" + ("." if abs(gap) < 2 else
                                           f", {gap:+,.0f} not allocated."))
     return " ".join(out)
+
+
+# --- the callbacks of one tab ------------------------------------------------
+
+def register(k: Kind) -> None:
+    p = k.prefix
+
+    @callback(Output(f"{p}-rev-card", "style"),
+              Output(f"{p}-rev-intro", "children"),
+              Output(f"{p}-rev-pick", "options"),
+              Output(f"{p}-rev-pick", "value"),
+              Output(f"{p}-typ-card", "style"),
+              Input(k.company, "value"), Input(k.refresh, "data"))
+    def _waiting(company_id, _refresh):
+        c = repo.company(company_id)
+        if not c:
+            return HIDE, None, [], [], HIDE
+        got = urepo.readings(c["id"], "waiting", k.name)
+        typed = {} if urepo.values(c["id"], kind=k.name) or \
+            urepo.readings(c["id"], "discarded", k.name) else HIDE
+        if not got:
+            return HIDE, None, [], [], typed
+        bad = sum(1 for r in got if r["problems"])
+        intro = f"{len(got)} source{'s' if len(got) > 1 else ''} read. " + (
+            "Nothing stands out. " if not bad else
+            f"{bad} left unticked: the notes say what is missing or does not "
+            "add up. ") + "Look over the grid, then save."
+        return ({}, intro, [_option(r, k) for r in got],
+                [r["id"] for r in got if not r["problems"]], typed)
+
+    @callback(Output(f"{p}-rev-table", "options"),
+              Output(f"{p}-rev-table", "value"),
+              Input(f"{p}-rev-pick", "value"), State(k.company, "value"),
+              State(f"{p}-rev-table", "value"))
+    def _review_tables(ticked, company_id, now):
+        c = repo.company(company_id)
+        if not c or not ticked:
+            return [], None
+        options = k.tables(_book(c, k, ticked), c)
+        values = [o["value"] for o in options]
+        return options, now if now in values else (values or [None])[0]
+
+    @callback(Output(f"{p}-rev-grid", "columns"),
+              Output(f"{p}-rev-grid", "data"),
+              Input(f"{p}-rev-table", "value"),
+              Input(f"{p}-rev-pick", "value"),
+              State(k.company, "value"))
+    def _review_grid(structure, ticked, company_id):
+        c = repo.company(company_id)
+        if not (c and structure and ticked):
+            return [], []
+        return k.grid(_book(c, k, ticked), structure, c)
+
+    @callback(Output(f"{p}-rev-msg", "children"),
+              Output(k.refresh, "data", allow_duplicate=True),
+              Input(f"{p}-rev-save", "n_clicks"),
+              Input(f"{p}-rev-drop", "n_clicks"),
+              State(f"{p}-rev-pick", "value"),
+              State(f"{p}-rev-table", "value"),
+              State(f"{p}-rev-grid", "data"), State(k.company, "value"),
+              State(k.refresh, "data"), prevent_initial_call=True)
+    def _decide(save, drop, ticked, structure, edited, company_id, refresh):
+        if not (save or drop):
+            return no_update, no_update
+        c = repo.company(company_id)
+        if not c or not ticked:
+            return _said("Tick at least one first.", ok=False), no_update
+        if ctx.triggered_id == f"{p}-rev-drop":
+            n = urepo.decide(c["id"], ticked, "discarded")
+            return _said(f"{n} discarded. They can be read again from the "
+                               "grid below."), (refresh or 0) + 1
+        before = k.grid(_book(c, k, ticked), structure, c)[1] \
+            if structure else []
+        typed = k.changes(before, edited, structure) if structure else []
+        if wrong := k.slip(before, typed, c):
+            return _said(wrong, ok=False), no_update
+        n = urepo.decide(c["id"], ticked, "saved")
+        if typed:
+            urepo.save_typed(c["id"], typed, k.name)
+        more = f", with {len(typed)} figure(s) typed by you" if typed else ""
+        return _said(f"{n} saved{more}."), (refresh or 0) + 1
+
+    @callback(Output(f"{p}-rev-msg", "children", allow_duplicate=True),
+              Input(k.company, "value"), prevent_initial_call=True)
+    def _clear(_company):
+        return None
+
+    @callback(Output(f"{p}-typ-table", "options"),
+              Output(f"{p}-typ-table", "value"),
+              Input(k.company, "value"), Input(k.refresh, "data"),
+              State(f"{p}-typ-table", "value"))
+    def _typing_tables(company_id, _refresh, now):
+        c = repo.company(company_id)
+        options = k.tables(_book(c, k), c) if c else []
+        values = [o["value"] for o in options]
+        return options, now if now in values else (values or [None])[0]
+
+    @callback(Output(f"{p}-typ-grid", "columns"),
+              Output(f"{p}-typ-grid", "data"),
+              Input(f"{p}-typ-table", "value"), Input(k.refresh, "data"),
+              State(k.company, "value"))
+    def _typing_grid(structure, _refresh, company_id):
+        c = repo.company(company_id)
+        if not (c and structure):
+            return [], []
+        return k.grid(_book(c, k), structure, c, _latest(c))
+
+    @callback(Output(f"{p}-rev-msg", "children", allow_duplicate=True),
+              Output(k.refresh, "data", allow_duplicate=True),
+              Input(f"{p}-typ-save", "n_clicks"),
+              Input(f"{p}-typ-again", "n_clicks"),
+              State(f"{p}-typ-table", "value"), State(f"{p}-typ-grid", "data"),
+              State(k.company, "value"), State(k.refresh, "data"),
+              prevent_initial_call=True)
+    def _type(save, again, structure, edited, company_id, refresh):
+        if not (save or again):
+            return no_update, no_update
+        c = repo.company(company_id)
+        if not c:
+            return no_update, no_update
+        if ctx.triggered_id == f"{p}-typ-again":
+            n = urepo.forget(c["id"], kind=k.name)
+            return (_said(f"{n} will be read again at the next Check for "
+                                "new." if n else "Nothing was discarded."),
+                    (refresh or 0) + 1)
+        if not structure:
+            return _said("There is no table to change yet.", ok=False), \
+                no_update
+        before = k.grid(_book(c, k), structure, c, _latest(c))[1]
+        typed = k.changes(before, edited, structure)
+        if wrong := k.slip(before, typed, c):
+            return _said(wrong, ok=False), no_update
+        if not typed:
+            return _said("Nothing was changed.", ok=False), no_update
+        urepo.save_typed(c["id"], typed, k.name)
+        return (_said(f"{len(typed)} figure(s) saved. " +
+                            k.after(_book(c, k), typed, c)), (refresh or 0) + 1)
+
+    if k.follow is None:
+        return
+
+    # The difference lines follow what is typed, before anything is saved.
+    for grid_id in (f"{p}-rev-grid", f"{p}-typ-grid"):
+        @callback(Output(grid_id, "data", allow_duplicate=True),
+                  Input(grid_id, "data_timestamp"), State(grid_id, "data"),
+                  prevent_initial_call=True)
+        def _follow(_when, rows):
+            new = k.follow(rows)
+            return new if new != rows else no_update
+
+
+UNITS = Kind(
+    name=urepo.UNITS, prefix="co", company="co-unit-company",
+    refresh="co-unit-refresh", help="companies.business-units",
+    good="Adds up", bad="Does not add up",
+    foot="In millions. Change a cell to correct it before saving. The "
+         "difference is what the company keeps outside its units, such as "
+         "head office costs: a steady one is normal, a sudden jump is worth "
+         "a look.",
+    tables=tables, grid=grid, changes=changes, slip=slip, after=_gaps,
+    follow=with_difference)
+register(UNITS)

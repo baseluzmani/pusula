@@ -12,7 +12,11 @@ For each active company:
    and slides when they are attached to a filing.
 5. Reads business unit figures from reports not read before; they wait on the
    Business units tab until saved (importers/company_units.py and
-   company_unit_tables.py).
+   company_unit_tables.py). Key figures likewise, for the Key figures tab
+   (importers/company_figures.py).
+6. Fetches Yahoo's earnings forecasts for forward P/E and PEG, and TSMC's
+   exchange rate and Taiwan price (core/estimates.py). These replace the last
+   ones and need no confirmation.
 
 Started by "Check for new" on the Companies page; nothing runs on a schedule.
 One company failing does not stop the others.
@@ -31,9 +35,10 @@ from bs4 import BeautifulSoup
 
 from core import companies as co
 from core import company_files as files
-from core import config, earnings_dates, edgar
+from core import config, earnings_dates, edgar, estimates
 from core.repo import companies as repo
-from importers import company_unit_tables, company_units
+from core.repo import company_units as urepo
+from importers import company_figures, company_unit_tables, company_units
 
 LATE_REPORT_DAYS = 60           # how long after the results to look for it
 LATE_REPORT_TRIES = 3
@@ -59,7 +64,7 @@ class Check:
             repo.known_documents(company["id"])
         self.first_run = not self.have
         self.docs_from = repo.docs_from()
-        self.saved = self.units = 0
+        self.saved = self.units = self.figures = 0
 
     # --- one page ---------------------------------------------------------
 
@@ -245,7 +250,24 @@ class Check:
             self.sec, repo.company(self.c["id"]), self.cik, found, results,
             self.say, self.today)
         self.units += more
-        return problems + unread + unread2
+        self.figures, unread3 = company_figures.read_new(
+            self.sec, repo.company(self.c["id"]), self.cik, found, results,
+            self.say, self.today)
+        return problems + unread + unread2 + unread3
+
+
+def forecasts(company: dict, say) -> list[str]:
+    """Replace the company's forecasts. What Yahoo does not give today keeps
+    its last value."""
+    if not company.get("yahoo_symbol"):
+        return []
+    got, problems = estimates.fetch(company["id"], company["yahoo_symbol"])
+    if any(v is not None for v in got.values()):
+        urepo.save_estimate(company["id"], got)
+    if got.get("eps_next") is not None:
+        say(f"  forecasts: EPS {got['eps_now']} this year, "
+            f"{got['eps_next']} next ({got.get('currency') or 'USD'})")
+    return problems
 
 
 def run(only: list[str] | None = None, say=print, today: date | None = None,
@@ -253,7 +275,7 @@ def run(only: list[str] | None = None, say=print, today: date | None = None,
     """Check every active company, or just ``only``."""
     sec = sec or edgar.Sec(config.SEC_CONTACT)
     todo = [c for c in repo.companies() if not only or c["id"] in only]
-    saved, waiting, failed = 0, 0, []
+    saved, waiting, figures, failed = 0, 0, 0, []
     for c in todo:
         say(f"{c['name']}:")
         check = None
@@ -265,12 +287,18 @@ def run(only: list[str] | None = None, say=print, today: date | None = None,
             failed.append(c["name"])
         for p in problems:
             say(f"  problem: {p}")
+        # Yahoo failing does not make the company's own check a failure.
+        for p in forecasts(c, say):
+            say(f"  not refreshed: {p}")
         repo.mark_checked(c["id"], "; ".join(problems)[:300] or None)
         saved += check.saved if check else 0
         waiting += check.units if check else 0
+        figures += check.figures if check else 0
     message = f"{len(todo)} companies checked, {saved} new documents"
     if waiting:
         message += f", unit figures from {waiting} reports to confirm"
+    if figures:
+        message += f", key figures from {figures} reports to confirm"
     if failed:
         message += f"; failed: {', '.join(failed)}"
     say(message)

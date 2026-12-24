@@ -118,24 +118,31 @@ def _status(c: dict, upcoming: dict | None, new: int, held: bool,
     return cui.chip("Up to date", theme.POSITIVE)
 
 
-def _with_figures(status, c: dict, waiting: int):
-    """The status, and a button when unit figures wait to be confirmed. It
-    takes the place of "Up to date"."""
-    if not waiting:
+def _with_figures(status, c: dict, waiting: dict):
+    """The status, and a button per kind of figures that wait to be
+    confirmed. They take the place of "Up to date"."""
+    buttons = [html.Button(text, n_clicks=0,
+                           id={"type": "co-open-units", "id": c["id"],
+                               "tab": tab},
+                           className="co-chip-btn", title=f"Open {tab}")
+               for text, tab, kind in (
+                   ("Units to confirm", "Business units", urepo.UNITS),
+                   ("Key figures to confirm", "Key figures", urepo.FIGURES))
+               if waiting.get(kind)]
+    if not buttons:
         return status
-    button = html.Button("Figures to confirm", n_clicks=0,
-                         id={"type": "co-open-units", "id": c["id"]},
-                         className="co-chip-btn",
-                         title="Open them on Business units")
-    return button if status.children == "Up to date" else \
-        html.Span([status, " ", button])
+    if status.children == "Up to date":
+        status = None
+    return html.Div([x for x in (status, *buttons) if x is not None],
+                    className="co-chips")
 
 
 def rows(today: date | None = None) -> list[dict]:
     """The figures behind the list, active companies first."""
     now = (today or date.today()).isoformat()
     values, docs, events = _values(), repo.documents(), repo.events()
-    waiting = urepo.waiting_counts()
+    waiting = {k: urepo.waiting_counts(k)
+               for k in (urepo.UNITS, urepo.FIGURES)}
     out = []
     for c in repo.companies():
         own = [e for e in events if e["company"] == c["id"]]
@@ -147,7 +154,8 @@ def rows(today: date | None = None) -> list[dict]:
                     if ahead else None,
                     "files": len(mine),
                     "new": sum(1 for d in mine if not d["seen"]),
-                    "waiting": waiting.get(c["id"], 0),
+                    "waiting": {k: n.get(c["id"], 0)
+                                for k, n in waiting.items()},
                     "value": values.get(c["fund_id"]),
                     "today": now})
     return out
@@ -200,13 +208,12 @@ def _list(_refresh):
 
 @callback(Output(cui.STORE, "data"), Output("co-tabs", "value"),
           Input({"type": "co-open", "id": ALL}, "n_clicks"),
-          Input({"type": "co-open-units", "id": ALL}, "n_clicks"),
+          Input({"type": "co-open-units", "id": ALL, "tab": ALL}, "n_clicks"),
           prevent_initial_call=True)
 def _open(names, chips):
     if not ctx.triggered_id or not any([*(names or []), *(chips or [])]):
         return no_update, no_update
-    return (ctx.triggered_id["id"], "Business units"
-            if ctx.triggered_id["type"] == "co-open-units" else "Documents")
+    return ctx.triggered_id["id"], ctx.triggered_id.get("tab", "Documents")
 
 
 # --- checking ----------------------------------------------------------------

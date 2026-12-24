@@ -5,10 +5,12 @@ Companies: the single stocks held, from their own publications.
                 Check for new
     Calendar    past and upcoming earnings dates for all of them
     Units       one company's business units: size, growth and profit
+    Key figures the same figures for every company, with today's valuation
+    Compare     all companies in one table, and business units side by side
     Documents   one company's reports, releases and slides, opened in a click
 
-Agreed spec: project doc claude/pusula-companies.md. Key figures, guidance
-and comparison are later phases.
+Agreed spec: project doc claude/pusula-companies.md. Guidance and
+thesis measures are a later phase.
 """
 
 from __future__ import annotations
@@ -17,8 +19,8 @@ import dash
 from dash import html, dcc, callback, Input, Output, State
 
 from core import theme
-from pages import (companies_calendar, companies_documents, companies_overview,
-                   companies_units)
+from pages import (companies_calendar, companies_compare, companies_documents,
+                   companies_figures, companies_overview, companies_units)
 from ui import companies as cui
 from ui.layout import subtabs
 
@@ -28,6 +30,8 @@ TABS = {
     "Overview": companies_overview.render,
     "Calendar": companies_calendar.render,
     "Business units": companies_units.render,
+    "Key figures": companies_figures.render,
+    "Compare": companies_compare.render,
     "Documents": companies_documents.render,
 }
 
@@ -44,6 +48,6 @@ def layout():
 @callback(Output("co-body", "children"), Input("co-tabs", "value"),
           State(cui.STORE, "data"))
 def _render(tab, company_id):
-    if tab in ("Business units", "Documents"):
+    if tab in ("Business units", "Key figures", "Documents"):
         return TABS[tab](company_id)
     return TABS.get(tab, html.Div)()

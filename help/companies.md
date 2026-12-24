@@ -6,7 +6,7 @@ The single stocks you hold, from what the companies publish themselves: their re
 
 Every company you follow, its latest quarter, its next results and whether anything is new.
 
-Click a company to open its documents, or "Figures to confirm" to check its business units. "New" means documents that arrived since the first check and that you have not opened yet. Nothing here runs on a schedule, so the page is as fresh as your last check.
+Click a company to open its documents, or a "to confirm" button to check figures the last check read. "New" means documents that arrived since the first check and that you have not opened yet. Nothing here runs on a schedule, so the page is as fresh as your last check.
 
 ### Companies {#list}
 
@@ -57,6 +57,44 @@ Each unit's revenue against the same quarter a year earlier. Click a name to hid
 ### Type or correct figures {#typing}
 
 The saved figures as a grid, with an empty column for the newest quarter if it is missing. What you type is kept beside the company's figure and is the one shown, until the company publishes that quarter again in a later report.
+
+## Key figures
+
+The same figures for every company: what it sells, earns, spends and owes, and what today's price asks for it.
+
+Figures come from the company's own reports and are used only after you confirm them. The forecasts behind forward P/E and PEG are the exception: they come from Yahoo and are refreshed by Check for new.
+
+### Figures to confirm {#review}
+
+What the last check read and you have not saved yet. "Check this" means something is missing, or revenue differs from the business units you confirmed. Look over the grid, then save the ticked ones.
+
+### Valuation {#valuation}
+
+Today's price in Pusula against the last twelve months. P/E is price over earnings per share. A shaded note means a large part of those earnings came from outside the business, such as gains on investments, so look at EV / operating profit instead: the price of the whole business, debt included, over its operating profit. Forward P/E uses the forecast for the next twelve months. PEG divides it by the growth forecast from this year to the next; around 1 is usually seen as fair, and it means little when growth is a rebound. ROIC is what the business earns on the money put into it.
+
+### Key figures {#table}
+
+Twelve quarters, or the twelve months up to each. Growth compares with a year earlier. Free cash flow is operating cash flow less capex. Net debt is debt less cash; below zero means more cash than debt. Interest cover is how many times operating profit pays the interest.
+
+### Free cash flow and capex {#cash}
+
+What is left after investment, beside the investment itself. Together they are the operating cash flow.
+
+### Type or correct figures {#typing}
+
+The saved figures as a grid, with an empty column for the newest quarter if it is missing. What you type is kept beside the company's figure and is the one shown.
+
+## Compare
+
+All companies side by side, and business units of different companies side by side.
+
+### Companies {#table}
+
+One row per company, last twelve months, at today's price. Click a heading to sort. The terms are explained under Key figures.
+
+### Business units side by side {#units}
+
+A group of units you choose, in US dollars and by calendar quarter. TSMC is converted at the rate behind its own US dollar revenue. Open "Change or add a group" to make your own.
 
 ## Documents
 

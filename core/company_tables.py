@@ -502,7 +502,7 @@ def _tsm_periods(rows: list) -> list[tuple]:
     spans, years = [], []
     for cells in rows[:8]:
         for *_x, t in cells:
-            low = " ".join(t.lower().split())
+            low = re.sub(r"^for the ", "", " ".join(t.lower().split()))
             m = re.fullmatch(r"(three|six|nine) months ended ([a-z]+) \d+,?|"
                              r"(years?) ended ([a-z]+) \d+,?", low)
             if m:
