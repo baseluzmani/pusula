@@ -10,7 +10,7 @@ whichever page matches the URL. No business logic, no SQL.
 import dash
 from dash import Dash, html, dcc
 
-from core import config, theme
+from core import company_files, config, theme
 from ui import help as help_ui
 
 app = Dash(
@@ -20,6 +20,7 @@ app = Dash(
     title=config.APP_NAME,
 )
 server = app.server               # for gunicorn / systemd later
+company_files.register(server)    # /company-file/<id> opens a saved report
 
 
 def compass_mark():

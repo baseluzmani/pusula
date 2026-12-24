@@ -13,8 +13,8 @@ Nothing else needs changing.
 from dataclasses import dataclass
 from typing import Callable
 
-from importers import (backfill, backup, composites, fear_greed, ft_funds,
-                       live_prices, snapshot, yahoo_prices)
+from importers import (backfill, backup, company_check, composites, fear_greed,
+                       ft_funds, live_prices, snapshot, yahoo_prices)
 
 try:
     from importers import etf_holdings as _etf_holdings
@@ -76,6 +76,11 @@ def _snapshot():
 def _backup():
     r = backup.run()
     return r.get("kept", 0), r.get("message", "")
+
+
+def _company_check():
+    r = company_check.run()
+    return r.get("saved", 0), r.get("message", "")
 
 
 def _fear_greed():
@@ -152,6 +157,17 @@ REGISTRY: list[Importer] = [
                      "Refetches the last ten days, because CNN restates "
                      "recent closes."),
         run=_fear_greed,
+    ),
+    Importer(
+        id="company_check",
+        label="Company filings and earnings dates",
+        mode="manual",
+        source="SEC (sec.gov) for filings, Yahoo for earnings dates",
+        target_tables=["co_company", "co_document", "co_event"],
+        description=("New reports, results releases and slides for the "
+                     "companies on the Companies page, and their earnings "
+                     "dates. The same as Check for new there."),
+        run=_company_check,
     ),
     Importer(
         id="snapshot",

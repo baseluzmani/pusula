@@ -755,3 +755,114 @@ select {
     font-size: 15px;
   }
 }
+
+
+/* --- Companies (pages/companies*.py, ui/companies.py) --------------------- */
+.co-scroll {
+  overflow-x: auto;
+}
+
+.co-table th.num {
+  text-align: right;
+}
+
+.co-table td {
+  vertical-align: top;
+}
+
+.co-link {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.co-link:hover,
+.co-doc:hover {
+  color: var(--needle);
+  text-decoration: underline;
+}
+
+.co-doc {
+  color: #2A78D6;
+  text-decoration: none;
+  font-weight: 500;
+  white-space: nowrap;
+  margin-right: 12px;
+}
+
+.co-new {
+  color: var(--needle);
+  font-size: 8px;
+  vertical-align: middle;
+  margin-left: 4px;
+}
+
+.co-summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--slate);
+}
+
+.co-file {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.co-file-name {
+  min-width: 0;
+}
+
+.co-file-buttons {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.co-small {
+  padding: 4px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.co-small:hover {
+  border-color: var(--needle);
+}
+
+.co-danger {
+  color: #A63A34;
+}
+
+@media (max-width: 720px) {
+  .co-wide {
+    display: none;
+  }
+
+  .co-table th,
+  .co-table td {
+    padding: 10px 6px;
+  }
+
+  .co-link,
+  .co-doc {
+    display: inline-block;
+    padding: 4px 0;
+  }
+
+  .co-small {
+    padding: 9px 12px;
+  }
+}

@@ -36,6 +36,8 @@ EXCEL_PATH  = ROOT / "data" / "Funds Database.xlsx"
 TRANSCRIPTS_DIR = Path.home() / "data" / "transcripts"
 # Tools -> PDF to text keeps its results (and waiting uploads) here.
 PDF_TEXT_DIR = Path.home() / "data" / "pdf_text"
+# Companies: reports, releases and slides, one folder per company and quarter.
+COMPANY_DIR = Path.home() / "data" / "company_reports"
 
 # --- App -----------------------------------------------------------------
 APP_NAME = "Pusula"
@@ -45,6 +47,8 @@ DEBUG = True
 # --- Secrets (never committed; live in .env) -----------------------------
 OPENFIGI_API_KEY = os.environ.get("OPENFIGI_API_KEY", "")
 FRED_API_KEY = os.environ.get("FRED_API_KEY", "")
+# An email the SEC can write to; it asks automated requests to name one.
+SEC_CONTACT = os.environ.get("SEC_CONTACT", "").strip()
 
 # --- OpenFIGI ------------------------------------------------------------
 FIGI_URL = "https://api.openfigi.com/v3/mapping"

@@ -4,6 +4,8 @@
 
 Prices come in automatically through the day: FT for pension and other funds, Yahoo for shares, ETFs, FX and futures. Pension blends (composites) are rebuilt after each price run. Each evening at 22:30 a snapshot freezes the day's values, and at 23:00 the database is backed up.
 
+Company filings and earnings dates are fetched when you press Check for new on Companies.
+
 Trades, cash, the house value and the mortgage balance are entered by hand. Spending comes from bank statements and CSV files you upload.
 
 ## Where things live {#where}
@@ -11,6 +13,7 @@ Trades, cash, the house value and the mortgage balance are entered by hand. Spen
 - The app runs on the MiniPC at port 8060, as the `pusula` service.
 - All data is in one database file: `~/data/funds.db`. Backups go to the `backups` folder next to it.
 - Text from Tools is kept for a week: YouTube transcripts in `~/data/transcripts`, PDF text in `~/data/pdf_text`.
+- Company reports are kept in `~/data/company_reports`. The nightly backup does not include them: filings can be downloaded again, files you uploaded cannot.
 - The code is in `~/pusula`; job logs are in `~/pusula/logs`.
 - These help pages are plain text files in `~/pusula/help`. Edit them and the change shows next time you open help.
 

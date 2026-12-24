@@ -51,8 +51,8 @@ from pathlib import Path
 HELP_DIR = Path(__file__).resolve().parents[1] / "help"
 
 # Top-bar sections in their nav order, with the file each lives in.
-SECTIONS = ["portfolio", "markets", "indicators", "spending", "etf", "data",
-            "tools"]
+SECTIONS = ["portfolio", "markets", "companies", "indicators", "spending",
+            "etf", "data", "tools"]
 SPECIAL = {"definitions": "def", "system": "system"}
 
 _HEADING = re.compile(r"^(#{1,3})\s+(.*?)\s*(?:\{#([\w-]+)\})?\s*$")

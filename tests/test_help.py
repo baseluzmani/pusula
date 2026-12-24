@@ -17,7 +17,7 @@ from core import help as content
 ROOT = Path(__file__).resolve().parents[1]
 SHELLS = {"portfolio": "portfolio", "markets": "markets",
           "indicators": "indicators", "spending": "spending", "etf": "etf",
-          "data": "data"}
+          "data": "data", "companies": "companies"}
 
 
 def _tab_labels(module: str) -> list[str]:

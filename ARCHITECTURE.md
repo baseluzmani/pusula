@@ -21,4 +21,4 @@ Paste this at the start of any coding session, with any assistant.
   `ctx.triggered[0]['prop_id'].split('.')` — IDs contain dots.
 
 ## Table prefixes
-`pf_` portfolio · `mkt_` market data · `spend_` spending · `etf_` holdings
+`pf_` portfolio · `mkt_` market data · `spend_` spending · `etf_` holdings · `co_` companies
