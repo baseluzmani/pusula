@@ -127,7 +127,8 @@ def _with_figures(status, c: dict, waiting: dict):
                            className="co-chip-btn", title=f"Open {tab}")
                for text, tab, kind in (
                    ("Units to confirm", "Business units", urepo.UNITS),
-                   ("Key figures to confirm", "Key figures", urepo.FIGURES))
+                   ("Key figures to confirm", "Key figures", urepo.FIGURES),
+                   ("Stakes to confirm", "Stakes", urepo.STAKES))
                if waiting.get(kind)]
     if not buttons:
         return status
@@ -142,7 +143,7 @@ def rows(today: date | None = None) -> list[dict]:
     now = (today or date.today()).isoformat()
     values, docs, events = _values(), repo.documents(), repo.events()
     waiting = {k: urepo.waiting_counts(k)
-               for k in (urepo.UNITS, urepo.FIGURES)}
+               for k in (urepo.UNITS, urepo.FIGURES, urepo.STAKES)}
     out = []
     for c in repo.companies():
         own = [e for e in events if e["company"] == c["id"]]

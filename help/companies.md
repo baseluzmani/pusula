@@ -96,6 +96,24 @@ One row per company, last twelve months, at today's price. Click a heading to so
 
 A group of units you choose, in US dollars and by calendar quarter. TSMC is converted at the rate behind its own US dollar revenue. Open "Change or add a group" to make your own.
 
+## Stakes
+
+What the companies own in other companies, such as Alphabet's shares in Anthropic and SpaceX.
+
+Only what can be read without guessing is shown: Alphabet's quarterly list of shares, and stakes named or totalled in the reports of Alphabet, Microsoft, Newmont, S&P Global and TSMC. Mines and projects run with a partner count as the business itself.
+
+### To confirm {#review}
+
+What the last check read and you have not saved yet. The tables already show it, so you can look it over before you save.
+
+### Summary {#summary}
+
+The value of all stakes, and how much of the company's market value they make up. EV / operating profit is the price of the whole business over its operating profit. "Without stakes" takes them off first: what you pay for the company's own business. Listed shares that a company already counts as cash are not taken off twice. Before any tax on a sale. Needs saved key figures.
+
+### Stakes {#table}
+
+Listed shares are valued at Yahoo's price of the last Check for new. Others keep the market value or, for private companies, the book value of the last report, which can be far below what they would fetch. The list of shares comes out about six weeks after each quarter, and "Change in shares" compares it with the one before. Anthropic's number of shares is from its own prospectus until Alphabet's list has it. Until then Alphabet's private companies are not counted, because they are mostly Anthropic.
+
 ## Documents
 
 One company's reports, releases and slides, opened with a click.

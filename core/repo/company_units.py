@@ -1,9 +1,10 @@
 """
 Companies: figures read from reports. All SQL for these tables is here.
 
-Two kinds share them, told apart by co_reading.source: business units
-(filing, history, typed) and key figures (figures, figures-typed). Every
-function takes ``kind``: UNITS, the default, or FIGURES.
+Three kinds share them, told apart by co_reading.source: business units
+(filing, history, typed), key figures (figures, figures-typed) and stakes in
+other companies (stakes). Every function takes ``kind``: UNITS, the default,
+FIGURES or STAKES.
 
 co_reading      one row per source read: a filing, a restated history, or
                 figures typed by hand. state: waiting (for review) -> saved,
@@ -12,6 +13,7 @@ co_unit_value   its figures, in millions. A later reading never overwrites an
                 earlier one; core/unit_history.py picks which one counts
 co_estimate     Yahoo's earnings forecasts, one row per company, replaced by
                 each check
+co_stake_price  Yahoo's last price of the listed shares held, by symbol
 co_group        groups of business units on the Compare tab
 """
 
@@ -23,8 +25,9 @@ from datetime import date, datetime
 from core import db
 from core.repo import companies
 
-UNITS, FIGURES = "units", "figures"
-_IS = {UNITS: "source NOT LIKE 'figures%'", FIGURES: "source LIKE 'figures%'"}
+UNITS, FIGURES, STAKES = "units", "figures", "stakes"
+_IS = {UNITS: "source IN ('filing', 'history', 'typed')",
+       FIGURES: "source LIKE 'figures%'", STAKES: "source = 'stakes'"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS co_reading (
@@ -65,6 +68,11 @@ CREATE TABLE IF NOT EXISTS co_estimate (
     analysts    INTEGER,
     fx          REAL,                  -- reporting currency per US dollar
     local_price REAL                   -- price of the share at home (TSMC)
+);
+CREATE TABLE IF NOT EXISTS co_stake_price (
+    symbol   TEXT PRIMARY KEY,
+    price    REAL NOT NULL,            -- US dollars
+    taken_on TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS co_group (
     name    TEXT NOT NULL,
@@ -282,6 +290,21 @@ def estimates() -> dict:
     ensure_tables()
     return {r["company"]: r for r in companies._records(
         db.query("SELECT * FROM co_estimate"))}
+
+
+def save_stake_prices(prices: dict) -> None:
+    ensure_tables()
+    with db.get_conn() as conn:
+        conn.executemany("INSERT OR REPLACE INTO co_stake_price VALUES "
+                         "(?,?,?)", [(s, p, date.today().isoformat())
+                                     for s, p in prices.items()])
+
+
+def stake_prices() -> dict:
+    """{symbol: {'price', 'taken_on'}}"""
+    ensure_tables()
+    return {r["symbol"]: r for r in db.query(
+        "SELECT * FROM co_stake_price").to_dict("records")}
 
 
 def groups() -> dict:

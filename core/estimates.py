@@ -23,6 +23,21 @@ def _number(value) -> float | None:
     return None if math.isnan(value) else value
 
 
+def last_prices(symbols: list[str]) -> tuple[dict, list[str]]:
+    """({symbol: price}, problems) for the listed shares companies hold."""
+    import yfinance as yf
+    out, problems = {}, []
+    for symbol in symbols:
+        try:
+            price = _number(yf.Ticker(symbol).fast_info.last_price)
+        except Exception as err:                      # noqa: BLE001
+            problems.append(f"{symbol}: {err or type(err).__name__}")
+            continue
+        if price:
+            out[symbol] = price
+    return out, problems
+
+
 def fetch(company_id: str, symbol: str) -> tuple[dict, list[str]]:
     """({'currency', 'eps_now', 'eps_next', 'analysts', 'fx',
     'local_price'}, problems)"""

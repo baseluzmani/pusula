@@ -13,10 +13,12 @@ For each active company:
 5. Reads business unit figures from reports not read before; they wait on the
    Business units tab until saved (importers/company_units.py and
    company_unit_tables.py). Key figures likewise, for the Key figures tab
-   (importers/company_figures.py).
+   (importers/company_figures.py), and stakes in other companies, for the
+   Stakes tab (importers/company_stakes.py).
 6. Fetches Yahoo's earnings forecasts for forward P/E and PEG, and TSMC's
    exchange rate and Taiwan price (core/estimates.py). These replace the last
-   ones and need no confirmation.
+   ones and need no confirmation. Likewise the prices of the listed shares
+   the companies hold.
 
 Started by "Check for new" on the Companies page; nothing runs on a schedule.
 One company failing does not stop the others.
@@ -34,11 +36,13 @@ from datetime import date, timedelta
 from bs4 import BeautifulSoup
 
 from core import companies as co
+from core import company_stakes as stakes
 from core import company_files as files
 from core import config, earnings_dates, edgar, estimates
 from core.repo import companies as repo
 from core.repo import company_units as urepo
-from importers import company_figures, company_unit_tables, company_units
+from importers import (company_figures, company_stakes, company_unit_tables,
+                       company_units)
 
 LATE_REPORT_DAYS = 60           # how long after the results to look for it
 LATE_REPORT_TRIES = 3
@@ -64,7 +68,7 @@ class Check:
             repo.known_documents(company["id"])
         self.first_run = not self.have
         self.docs_from = repo.docs_from()
-        self.saved = self.units = self.figures = 0
+        self.saved = self.units = self.figures = self.stakes = 0
 
     # --- one page ---------------------------------------------------------
 
@@ -253,7 +257,10 @@ class Check:
         self.figures, unread3 = company_figures.read_new(
             self.sec, repo.company(self.c["id"]), self.cik, found, results,
             self.say, self.today)
-        return problems + unread + unread2 + unread3
+        self.stakes, unread4 = company_stakes.read_new(
+            self.sec, repo.company(self.c["id"]), self.cik, found, results,
+            self.say, self.today)
+        return problems + unread + unread2 + unread3 + unread4
 
 
 def forecasts(company: dict, say) -> list[str]:
@@ -270,12 +277,28 @@ def forecasts(company: dict, say) -> list[str]:
     return problems
 
 
+def stake_prices(say) -> None:
+    """Yahoo's prices of the listed shares held; the last ones stay where it
+    gives none."""
+    names = {r["unit"] for c in repo.companies() for r in urepo.values(
+        c["id"], [w["id"] for w in urepo.readings(
+            c["id"], "waiting", urepo.STAKES)], urepo.STAKES)}
+    wanted = stakes.symbols(names)
+    if not wanted:
+        return
+    got, problems = estimates.last_prices(wanted)
+    urepo.save_stake_prices(got)
+    say(f"Prices of shares held: {len(got)} of {len(wanted)}")
+    for p in problems:
+        say(f"  not refreshed: {p}")
+
+
 def run(only: list[str] | None = None, say=print, today: date | None = None,
         sec: edgar.Sec | None = None) -> dict:
     """Check every active company, or just ``only``."""
     sec = sec or edgar.Sec(config.SEC_CONTACT)
     todo = [c for c in repo.companies() if not only or c["id"] in only]
-    saved, waiting, figures, failed = 0, 0, 0, []
+    saved, waiting, figures, held, failed = 0, 0, 0, 0, []
     for c in todo:
         say(f"{c['name']}:")
         check = None
@@ -294,11 +317,15 @@ def run(only: list[str] | None = None, say=print, today: date | None = None,
         saved += check.saved if check else 0
         waiting += check.units if check else 0
         figures += check.figures if check else 0
+        held += check.stakes if check else 0
+    stake_prices(say)
     message = f"{len(todo)} companies checked, {saved} new documents"
     if waiting:
         message += f", unit figures from {waiting} reports to confirm"
     if figures:
         message += f", key figures from {figures} reports to confirm"
+    if held:
+        message += f", stakes from {held} sources to confirm"
     if failed:
         message += f"; failed: {', '.join(failed)}"
     say(message)

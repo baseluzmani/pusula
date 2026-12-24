@@ -7,6 +7,7 @@ Companies: the single stocks held, from their own publications.
     Units       one company's business units: size, growth and profit
     Key figures the same figures for every company, with today's valuation
     Compare     all companies in one table, and business units side by side
+    Stakes      what the companies hold in other companies
     Documents   one company's reports, releases and slides, opened in a click
 
 Agreed spec: project doc claude/pusula-companies.md. Guidance and
@@ -20,7 +21,8 @@ from dash import html, dcc, callback, Input, Output, State
 
 from core import theme
 from pages import (companies_calendar, companies_compare, companies_documents,
-                   companies_figures, companies_overview, companies_units)
+                   companies_figures, companies_overview, companies_stakes,
+                   companies_units)
 from ui import companies as cui
 from ui.layout import subtabs
 
@@ -32,6 +34,7 @@ TABS = {
     "Business units": companies_units.render,
     "Key figures": companies_figures.render,
     "Compare": companies_compare.render,
+    "Stakes": companies_stakes.render,
     "Documents": companies_documents.render,
 }
 
