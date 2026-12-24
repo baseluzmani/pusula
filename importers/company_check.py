@@ -11,7 +11,8 @@ For each active company:
    (Data -> Config) onwards: annual and quarterly reports, results releases,
    and slides when they are attached to a filing.
 5. Reads business unit figures from reports not read before; they wait on the
-   Business units tab until saved (importers/company_units.py).
+   Business units tab until saved (importers/company_units.py and
+   company_unit_tables.py).
 
 Started by "Check for new" on the Companies page; nothing runs on a schedule.
 One company failing does not stop the others.
@@ -32,7 +33,7 @@ from core import companies as co
 from core import company_files as files
 from core import config, earnings_dates, edgar
 from core.repo import companies as repo
-from importers import company_units
+from importers import company_unit_tables, company_units
 
 LATE_REPORT_DAYS = 60           # how long after the results to look for it
 LATE_REPORT_TRIES = 3
@@ -240,7 +241,11 @@ class Check:
         self.units, unread = company_units.read_new(
             self.sec, repo.company(self.c["id"]), self.cik, found, self.say,
             self.today)
-        return problems + unread
+        more, unread2 = company_unit_tables.read_new(
+            self.sec, repo.company(self.c["id"]), self.cik, found, results,
+            self.say, self.today)
+        self.units += more
+        return problems + unread + unread2
 
 
 def run(only: list[str] | None = None, say=print, today: date | None = None,

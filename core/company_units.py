@@ -47,6 +47,7 @@ class Group:
     also: tuple = ()
     skip: tuple = ()
     within: str | None = None       # adds up to this unit, not to the group
+    total: str | None = None        # what the last row is called
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,8 @@ class Layout:
     names: dict = field(default_factory=dict)
     flexible: bool = False
     note: str = ""
+    currency: str = "$"
+    tables: bool = False            # read from tables (core/company_tables.py)
 
 
 _SEGMENTS = "StatementBusinessSegments"
@@ -125,6 +128,35 @@ LAYOUTS = {
                "Eleonore": "Éléonore", "CCV": "CC&V",
                "CrippleCreekAndVictorMine": "CC&V"},
         flexible=True,
+    ),
+    # Read from the tables of a results document; no tags needed.
+    "freeport": Layout(
+        Group("Operations", ""), tables=True,
+        note="Revenue includes sales between units, which come off under Not "
+             "allocated: the US mines sell almost everything to Freeport's "
+             "own rod mills and smelter.",
+    ),
+    "shell": Layout(
+        Group("Segments", ""), tables=True, profit_label="Adjusted earnings",
+        note="Revenue includes sales between segments, which come off under "
+             "Not allocated. Adjusted earnings are Shell's own measure, after "
+             "tax and without one-off items; the Corporate segment and "
+             "minority shareholders are under Not allocated.",
+    ),
+    "astrazeneca": Layout(
+        Group("Therapy areas", ""),
+        Group("Medicines", "", total="All medicines"), tables=True,
+        note="AstraZeneca does not publish profit by therapy area. The "
+             "medicines leave out some collaboration payments, so they add "
+             "up to slightly less than the therapy areas.",
+    ),
+    "tsmc": Layout(
+        Group("Platforms", ""),
+        Group("Chip generations", "", total="Wafer revenue"), tables=True,
+        currency="NT$",
+        note="TSMC does not publish profit by platform. US dollar figures use "
+             "the average rate implied by TSMC's own dollar revenue for the "
+             "quarter.",
     ),
 }
 
@@ -327,7 +359,7 @@ def compare_with(book: Book, rows: list[dict], year_end_month: int) -> list[str]
     """Notes on a new reading against what is already saved."""
     notes: list[str] = []
     mine = [r for r in rows if r["grp"] == SEGMENT and r["months"] == 3
-            and r["unit"] != TOTAL]
+            and r["unit"] != TOTAL and r["measure"] in (REVENUE, PROFIT)]
     if not mine:
         return notes
     newest = max(r["period_end"] for r in mine)

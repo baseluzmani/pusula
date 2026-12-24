@@ -62,13 +62,13 @@ def dated(value: str, note: str = ""):
                  style={"whiteSpace": "nowrap"})])
 
 
-def move(value: float | None):
+def move(value: float | None, digits: int = 1):
     """A price move, coloured; a dash when there is none."""
     if value is None:
         return html.Span("—", style={"color": theme.NEUTRAL})
     colour = theme.POSITIVE if value > 0 else theme.NEGATIVE \
         if value < 0 else theme.SLATE
-    return html.Span(f"{value * 100:+.1f}%", style={"color": colour})
+    return html.Span(f"{value * 100:+.{digits}f}%", style={"color": colour})
 
 
 def size(n: int | None) -> str:

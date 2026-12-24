@@ -6,6 +6,9 @@ layout in core/company_units.py it reads the tagged data of every annual and
 quarterly report of the last three years that was not read before. Nothing
 read here is used until it is saved on the Business units tab.
 
+Freeport, Shell, AstraZeneca and TSMC are read from the tables of one results
+document per quarter instead (importers/company_unit_tables.py).
+
 company_history.json holds quarters a company published again in its new
 structure, in documents without tagged data: Microsoft (Sep 2026) and
 S&P Global (Jul 2026). They wait for review like any filing.
@@ -65,7 +68,7 @@ def read_new(sec: edgar.Sec, company: dict, cik: int, found: list[dict],
     """Read what is new for one company. Returns (how many wait for review,
     problems). A report that cannot be read is tried again next time."""
     layout = units.LAYOUTS.get(company["id"])
-    if layout is None:
+    if layout is None or layout.tables:
         return 0, []
     month, known = company["year_end_month"], repo.known_refs(company["id"])
     since, added = co.history_start(today), 0

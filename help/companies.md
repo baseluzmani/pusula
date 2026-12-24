@@ -36,7 +36,7 @@ The last three years. First day is the price move from the last close before the
 
 The parts of one company: how big each is, how fast it grows and, where the company says, what it earns.
 
-Figures come from the company's own quarterly and annual reports and are used only after you confirm them. For now this covers Microsoft, Alphabet, S&P Global, Netflix and Newmont.
+Figures come from the company's own quarterly and annual reports and are used only after you confirm them. All nine companies are covered; a new one needs its own reader. TSMC can be shown in US dollars or NT$, and its figures come about a month after its results.
 
 ### Figures to confirm {#review}
 
@@ -44,7 +44,7 @@ What the last check read and you have not saved yet. "Adds up" means the units m
 
 ### Business units {#table}
 
-One quarter, or the twelve months up to it. Share is the unit's part of all units together. Growth compares with the same quarter a year earlier; Growth, 12 m compares the last twelve months with the twelve before. Not allocated is what the company keeps outside its units, such as head office costs. A small "c" marks a figure worked out from year-to-date numbers, usually the fourth quarter, and "t" one you typed.
+One quarter, or the twelve months up to it. Share is the unit's part of all units together. Growth compares with the same quarter a year earlier; Growth, 12 m compares the last twelve months with the twelve before. Constant currency is the company's own growth figure without exchange rate effects. Not allocated is what the company keeps outside its units, such as head office costs, and sales between units, which would otherwise count twice. A small "c" marks a figure worked out from year-to-date numbers, usually the fourth quarter, and "t" one you typed.
 
 ### Size over time {#size}
 

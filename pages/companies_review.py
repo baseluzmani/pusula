@@ -187,8 +187,14 @@ def _book(c: dict, waiting: list[int] | None = None) -> Book:
 def _option(r: dict) -> dict:
     link = html.A(r["title"], href=r["url"], target="_blank", rel="noopener",
                   className="co-doc") if r["url"] else r["title"]
-    ok = cui.chip("Adds up", theme.POSITIVE) if not r["problems"] else \
-        cui.chip("Does not add up", theme.NEGATIVE)
+    if not r["structure"]:
+        ok = cui.chip("Not read", theme.SLATE,
+                      "No figures were recognised in it; type them below, or "
+                      "discard it")
+    elif r["problems"]:
+        ok = cui.chip("Does not add up", theme.NEGATIVE)
+    else:
+        ok = cui.chip("Adds up", theme.POSITIVE)
     more = [html.Div(t, className="co-pick-note")
             for t in [*r["problems"][:4], *r["notes"][:4]]]
     hidden = len(r["problems"][4:]) + len(r["notes"][4:])
@@ -213,8 +219,8 @@ def _waiting(company_id, _refresh):
     bad = sum(1 for r in got if r["problems"])
     intro = f"{len(got)} source{'s' if len(got) > 1 else ''} read. " + (
         "All add up to the company's own totals. " if not bad else
-        f"{bad} left unticked because the units do not add up to the "
-        "company's own total. ") + "Look over the grid, then save."
+        f"{bad} left unticked because the units were not found or do not add "
+        "up to the company's own total. ") + "Look over the grid, then save."
     return ({}, intro, [_option(r) for r in got],
             [r["id"] for r in got if not r["problems"]], typed)
 

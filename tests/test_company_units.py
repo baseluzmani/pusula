@@ -340,10 +340,10 @@ def test_pages_build(checked):
     lines = b.structures(s)[0]
     assert len(page.size_chart(b, lines, c).data) == 8
     assert len(page.growth_chart(b, lines, c).data[0].y) == 5
-    text = str(page._table(NOW, "quarter", s, 0, "microsoft"))
+    text = str(page._table(NOW, "quarter", s, 0, "usd", "microsoft"))
     assert "$33.2bn" in text and "Product lines" in text
     assert "10-Q FY27 Q1" in text                      # the source link
-    text = str(page._table(NOW, "year", s, 0, "microsoft"))
+    text = str(page._table(NOW, "year", s, 0, "usd", "microsoft"))
     assert "Growth, 12 m" in text and "$283.2bn" in text
     assert page.money(-7655) == "-$7.7bn" and page.money(372) == "$372m"
     # more units than colours: the rest is one Other bar

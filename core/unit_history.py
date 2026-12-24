@@ -68,6 +68,8 @@ class Book:
     def _fill(self) -> None:
         series: dict = {}
         for (s, u, m, end, months), cell in self._cum.items():
+            if m not in (REVENUE, PROFIT):
+                continue                     # a rate cannot be subtracted
             fiscal = self._fiscal_year(end)
             series.setdefault((s, u, m, fiscal), {})[
                 (quarter_of(end, self.month), months)] = cell
@@ -165,6 +167,22 @@ class Book:
     def year_before(self, period: str) -> str:
         return self._back(period, 5)[4]
 
+    def in_dollars(self, structure: str, usd: str) -> "Book":
+        """The same figures in US dollars: each quarter at the rate implied
+        by the group's own dollar revenue (measure ``usd`` of ``structure``).
+        Quarters without one are left out."""
+        rate = {}
+        for (s, u, m, end, n), cell in self._cum.items():
+            local = self.value(structure, TOTAL, REVENUE, end)
+            if (s, u, m, n) == (structure, TOTAL, usd, 3) and local:
+                rate[end] = cell.value / local
+        out = Book([], self.month)
+        out._cum = {
+            key: Cell(c.value * rate[key[3]], c.status, None, c.source)
+            for key, c in self._cum.items()
+            if key[4] == 3 and key[3] in rate and key[2] in (REVENUE, PROFIT)}
+        return out
+
     def has(self, structure: str, measure: str) -> bool:
         return any(s == structure and m == measure and u != TOTAL
                    for (s, u, m, _e, _n) in self._cum)
@@ -200,6 +218,7 @@ class Book:
                                     for c in cells)}
         rows = [r for r in map(row, self.units(structure))
                 if r["revenue"] is not None]
+        rows.sort(key=lambda r: -r["revenue"])
         whole = sum(r["revenue"] for r in rows)
         for r in rows:
             r["share"] = r["revenue"] / whole if whole else None

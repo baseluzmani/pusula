@@ -110,6 +110,11 @@ def folder_url(cik: int, accession: str) -> str:
 def pages(sec: Sec, cik: int, accession: str) -> list[str]:
     """The readable pages of a filing: its main document and attachments,
     without the index and the generated data pages (R1.htm ...)."""
+    return [name for name, _size in page_sizes(sec, cik, accession)]
+
+
+def page_sizes(sec: Sec, cik: int, accession: str) -> list[tuple[str, int]]:
+    """The same pages with their size in bytes (0 if the SEC gives none)."""
     listing = sec.json(folder_url(cik, accession) + "index.json")
     out = []
     for item in listing["directory"]["item"]:
@@ -118,7 +123,8 @@ def pages(sec: Sec, cik: int, accession: str) -> list[str]:
         if low.endswith((".htm", ".html")) and "index" not in low \
                 and not re.fullmatch(r"r\d+\.htm", low) \
                 and re.fullmatch(r"[\w.\-]+", name):
-            out.append(name)
+            size = str(item.get("size") or "")
+            out.append((name, int(size) if size.isdigit() else 0))
     return out
 
 

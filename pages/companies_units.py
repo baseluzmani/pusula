@@ -16,6 +16,7 @@ from __future__ import annotations
 import plotly.graph_objects as go
 from dash import html, dcc, callback, Input, Output, State, no_update
 
+from core import company_tables
 from core import company_units as units
 from core import theme
 from core.repo import companies as repo
@@ -27,6 +28,8 @@ from ui import figures
 from ui import tools as tui
 from ui.layout import card
 
+DOLLARS = "usd"
+MOST_ROWS = 15                   # a longer table ends with Other
 QUARTERS = 12                    # shown on the charts
 CHART = {"height": "330px"}
 CONFIG = {"displayModeBar": False, "responsive": True}
@@ -55,6 +58,12 @@ def render(company_id=None):
                          {"label": "Last 12 months", "value": "year"}],
                 className="co-radio"), className="tools-field",
                 style={"alignSelf": "flex-end"}),
+            html.Div(dcc.RadioItems(
+                id="co-unit-currency", value=DOLLARS, inline=True,
+                options=[{"label": "US dollars", "value": DOLLARS},
+                         {"label": "Own currency", "value": "own"}],
+                className="co-radio"), className="tools-field",
+                id="co-unit-currency-box", style={"display": "none"}),
         ], className="tools-row", style={"marginBottom": "16px"}),
 
         html.Div(id="co-unit-none"),
@@ -111,17 +120,52 @@ def _marked(text, row: dict, measure: str):
                                       className="co-mark", title=tip)])
 
 
+def _view(c: dict, structure: str | None, currency: str) -> tuple[Book, str]:
+    """(the company's figures, currency sign). In US dollars for a company
+    that reports in another currency, unless its own is picked."""
+    book = Book(urepo.values(c["id"]), c["year_end_month"])
+    sign = _layout(c).currency
+    if sign == "$" or currency != DOLLARS or not structure:
+        return book, sign
+    return book.in_dollars(structure, company_tables.USD), "$"
+
+
+def _layout(c: dict) -> units.Layout:
+    return units.LAYOUTS.get(c["id"]) or units.Layout(
+        units.Group("Segments", ""))
+
+
+def _shorten(rows: list[dict]) -> list[dict]:
+    """The largest units, and one row for the rest."""
+    parts = [r for r in rows if r["share"] is not None]
+    if len(parts) <= MOST_ROWS + 2:
+        return rows
+    kept, rest = parts[:MOST_ROWS], parts[MOST_ROWS:]
+    other = {**rest[0], "unit": f"Other ({len(rest)})", "status": {},
+             "restated": False, "growth": None, "growth12": None,
+             "profit_growth": None, "margin": None, "profit": None,
+             "revenue": sum(r["revenue"] for r in rest),
+             "share": sum(r["share"] for r in rest)}
+    return [*kept, other, *[r for r in rows if r["share"] is None]]
+
+
 # --- the table ---------------------------------------------------------------
 
 def unit_table(book: Book, structure: str, period: str, twelve: bool,
-               layout: units.Layout, total_name: str = "Group"):
-    rows = book.table(structure, period, twelve)
+               layout: units.Layout, total_name: str = "Group",
+               sign: str = "$"):
+    rows = _shorten(book.table(structure, period, twelve))
     if not rows:
         return tui.empty("Not every one of the four quarters is known for "
                          "this group of units.")
     with_profit = any(r["profit"] is not None for r in rows)
+    constant = {r["unit"]: v for r in rows if not twelve and (
+        v := book.value(structure, r["unit"], company_tables.CER, period))
+        is not None}
     grow = "Growth, 12 m" if twelve else "Growth"
     head = ["Unit", "Revenue", "Share", grow]
+    if constant:
+        head.append("Constant currency")
     if not twelve:
         head.append("Growth, 12 m")
     if with_profit:
@@ -134,15 +178,17 @@ def unit_table(book: Book, structure: str, period: str, twelve: bool,
                          title="The company changed this figure in a later "
                                "report") if r["restated"] else None
         cells = [html.Span([name, " " if note else None, note]),
-                 money(r["revenue"]) if twelve else
-                 _marked(money(r["revenue"]), r, REVENUE),
+                 money(r["revenue"], sign) if twelve else
+                 _marked(money(r["revenue"], sign), r, REVENUE),
                  "" if is_total else _pct(r["share"]),
                  cui.move(r["growth"])]
+        if constant:
+            cells.append(cui.move(constant.get(r["unit"]), 0))
         if not twelve:
             cells.append(cui.move(r["growth12"]))
         if with_profit:
-            cells += [money(r["profit"]) if twelve else
-                      _marked(money(r["profit"]), r, PROFIT),
+            cells += [money(r["profit"], sign) if twelve else
+                      _marked(money(r["profit"], sign), r, PROFIT),
                       cui.move(r["profit_growth"]), _pct(r["margin"])]
         body.append([html.Strong(c) if is_total else c for c in cells])
     return cui.table(head, body, numeric=set(head[1:]),
@@ -187,7 +233,8 @@ def _labels(periods, company):
     return [cui.label(p, company) for p in periods]
 
 
-def size_chart(book: Book, structure: str, company: dict) -> go.Figure:
+def size_chart(book: Book, structure: str, company: dict,
+               sign: str = "$") -> go.Figure:
     periods, names, colours = _series(book, structure)
     x, fig = _labels(periods, company), go.Figure()
     for unit, colour in colours.items():
@@ -196,7 +243,8 @@ def size_chart(book: Book, structure: str, company: dict) -> go.Figure:
                                        for v in y],
                     marker=dict(color=colour, line=dict(
                         width=1, color=theme.SURFACE)),
-                    hovertemplate=f"{unit}: $%{{y:,.1f}}bn<extra></extra>")
+                    hovertemplate=f"{unit}: {sign}%{{y:,.1f}}bn"
+                                  "<extra></extra>")
     rest = [u for u in names if u not in colours]
     if rest:
         y = [sum(book.value(structure, u, REVENUE, p) or 0 for u in rest)
@@ -205,14 +253,16 @@ def size_chart(book: Book, structure: str, company: dict) -> go.Figure:
                     y=[v / 1000 or None for v in y],
                     marker=dict(color=theme.NEUTRAL, line=dict(
                         width=1, color=theme.SURFACE)),
-                    hovertemplate="Other: $%{y:,.1f}bn<extra></extra>")
+                    hovertemplate=f"Other: {sign}%{{y:,.1f}}bn"
+                                  "<extra></extra>")
     fig.update_layout(**figures.base_layout(
         height=330, barmode="relative",
         bargap=max(0.45, 1 - 0.1 * len(x)), hovermode="x unified",
         margin=dict(l=46, r=12, t=10, b=30), legend=_legend(),
         xaxis=_quarter_axis(x),
         yaxis=dict(gridcolor=theme.LINE_SOFT, zerolinecolor=theme.CHART_ZERO,
-                   tickprefix="$", ticksuffix="bn")))
+                   tickprefix=sign, ticksuffix="bn",
+                   tickformat=",~g")))
     return fig
 
 
@@ -277,28 +327,35 @@ def _remember(shown):
           Output("co-unit-structure", "value"),
           Output("co-unit-structure-box", "style"),
           Output("co-unit-none", "children"), Output("co-unit-body", "style"),
+          Output("co-unit-currency-box", "style"),
+          Output("co-unit-currency", "options"),
           Input("co-unit-company", "value"), Input("co-unit-refresh", "data"),
           State("co-unit-structure", "value"))
 def _structures(company_id, _refresh, now):
     hide = {"display": "none"}
     c = repo.company(company_id)
     if not c:
-        return [], None, hide, None, hide
+        return [], None, hide, None, hide, hide, no_update
     book = Book(urepo.values(c["id"]), c["year_end_month"])
     found = book.structures()
     if not found:
         return [], None, hide, card("Business units", tui.empty(
-            _why_empty(c)), help_key="companies.business-units.table"), hide
+            _why_empty(c)), help_key="companies.business-units.table"), hide, \
+            hide, no_update
+    sign = _layout(c).currency
     options = [{"label": _structure_name(book, s, c, i == 0), "value": s,
                 "title": s} for i, s in enumerate(found)]
     return (options, now if now in found else found[0],
-            {} if len(found) > 1 else hide, None, {})
+            {} if len(found) > 1 else hide, None, {},
+            hide if sign == "$" else {"alignSelf": "flex-end"},
+            [{"label": "US dollars", "value": DOLLARS},
+             {"label": sign, "value": "own"}])
 
 
 def _why_empty(c: dict) -> str:
     if c["id"] not in units.LAYOUTS:
-        return (f"{c['name']} does not use the standard layout. Its business "
-                "units come in a later step.")
+        return (f"There is no reader for {c['name']} yet. Ask Claude to add "
+                "one.")
     if urepo.readings(c["id"], "waiting"):
         return "Nothing saved yet. Confirm the figures below first."
     return ("Nothing read yet. Press Check for new on Overview; the first "
@@ -315,13 +372,16 @@ def _structure_name(book: Book, s: str, c: dict, current: bool) -> str:
 
 @callback(Output("co-unit-period", "options"), Output("co-unit-period", "value"),
           Input("co-unit-structure", "value"), Input("co-unit-refresh", "data"),
-          State("co-unit-company", "value"), State("co-unit-period", "value"))
-def _periods(structure, _refresh, company_id, now):
+          State("co-unit-company", "value"), State("co-unit-period", "value"),
+          State("co-unit-period", "options"))
+def _periods(structure, _refresh, company_id, now, before):
     c = repo.company(company_id)
     if not c or not structure:
         return [], None
     book = Book(urepo.values(c["id"]), c["year_end_month"])
     periods = book.periods(structure)
+    if before and now == before[0]["value"]:
+        now = None               # was on the newest: move on to the new one
     return ([{"label": cui.label(p, c), "value": p} for p in periods],
             now if now in periods else periods[0] if periods else None)
 
@@ -329,24 +389,28 @@ def _periods(structure, _refresh, company_id, now):
 @callback(Output("co-unit-table", "children"),
           Input("co-unit-period", "value"), Input("co-unit-span", "value"),
           Input("co-unit-structure", "value"), Input("co-unit-refresh", "data"),
+          Input("co-unit-currency", "value"),
           State("co-unit-company", "value"))
-def _table(period, span, structure, _refresh, company_id):
+def _table(period, span, structure, _refresh, currency, company_id):
     c = repo.company(company_id)
     if not (c and structure and period):
         return None
-    book = Book(urepo.values(c["id"]), c["year_end_month"])
-    layout = units.LAYOUTS.get(c["id"]) or units.Layout(
-        units.Group("Segments", ""))
+    layout = _layout(c)
+    book, sign = _view(c, structure, currency)
+    if period not in book.periods(structure):
+        return tui.empty("No US dollar figure for this quarter. Pick "
+                         f"{layout.currency} above.")
     twelve = span == "year"
-    parts = [unit_table(book, structure, period, twelve, layout)]
+    parts = [unit_table(book, structure, period, twelve, layout, sign=sign)]
     for lines in book.structures(structure):
         if period not in book.periods(lines):
             continue
-        within = layout.line.within if layout.line else None
+        line = layout.line
+        name = (line.total or line.within) if line else None
         parts += [html.Div(layout.line.title if layout.line else "Lines",
                            className="co-subhead"),
                   unit_table(book, lines, period, twelve, layout,
-                             within or "Group")]
+                             name or "Group", sign)]
         break
     foot = [_source(c["id"], book, structure, period), layout.note or None]
     parts.append(html.Div([html.Div(f) for f in foot if f],
@@ -358,15 +422,16 @@ def _table(period, span, structure, _refresh, company_id):
           Output("co-line-size", "figure"), Output("co-line-growth", "figure"),
           Output("co-unit-lines-box", "style"),
           Input("co-unit-structure", "value"), Input("co-unit-refresh", "data"),
+          Input("co-unit-currency", "value"),
           State("co-unit-company", "value"))
-def _charts(structure, _refresh, company_id):
+def _charts(structure, _refresh, currency, company_id):
     c = repo.company(company_id)
     hide, blank = {"display": "none"}, figures.empty(height=200)
     if not (c and structure):
         return blank, blank, blank, blank, hide
-    book = Book(urepo.values(c["id"]), c["year_end_month"])
+    book, sign = _view(c, structure, currency)
     lines = book.structures(structure)[:1]
-    return (size_chart(book, structure, c), growth_chart(book, structure, c),
-            size_chart(book, lines[0], c) if lines else blank,
+    return (size_chart(book, structure, c, sign), growth_chart(book, structure, c),
+            size_chart(book, lines[0], c, sign) if lines else blank,
             growth_chart(book, lines[0], c) if lines else blank,
             {} if lines else hide)
